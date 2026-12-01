@@ -25,6 +25,8 @@ export interface CreateOrderPayload {
   deliveryAddress?: string;
   deliverySlot?: string;
   deliveryLocation?: string;
+  deliveryMode?: 'delivery' | 'pickup';
+  deliveryChargeRule?: string;
   items?: any[];
   cartItems?: any[];
   itemsCount?: number;

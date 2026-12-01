@@ -696,7 +696,7 @@ export const AdminStoreSettings: React.FC<AdminStoreSettingsProps> = ({
                     required
                     value={telegramChatId}
                     onChange={(e) => setTelegramChatId(e.target.value)}
-                    placeholder="e.g. 6229341464"
+                    placeholder="e.g. -1006032349820"
                     className="w-full px-3.5 py-2.5 text-xs font-mono bg-white border border-sky-200 rounded-xl focus:border-sky-500 focus:ring-2 focus:ring-sky-400/20 text-stone-900 font-semibold"
                   />
                   <span className="text-[10px] text-stone-500 mt-1 block">

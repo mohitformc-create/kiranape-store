@@ -214,6 +214,25 @@ export function formatDeliveryZoneOption(zone: DeliveryZone): string {
 }
 
 /**
+ * Formats the dynamic delivery charge rule explanation for Parchi / List orders
+ * based on the selected DeliveryZone and DeliveryMode.
+ */
+export function formatParchiDeliveryChargeRule(
+  zone: DeliveryZone,
+  mode: 'delivery' | 'pickup' = 'delivery'
+): string {
+  if (mode === 'pickup') {
+    return 'Store Pickup ke liye FREE Delivery (₹0 delivery charge) — parchi ka bill banne par seedha store se pickup karein.';
+  }
+  const charge = Math.max(0, Number(zone.baseCharge) || 0);
+  if (zone.freeDeliveryAbove && Number(zone.freeDeliveryAbove) > 0) {
+    const threshold = Math.round(Number(zone.freeDeliveryAbove));
+    return `${zone.name} ke liye ₹${threshold}+ ke order par FREE Delivery (₹${threshold} se kam ke order par ₹${charge} delivery charge lagega — jo parchi ka final bill banne par judega).`;
+  }
+  return `${zone.name} ke liye ₹${charge} delivery charge lagega — jo parchi ka final bill banne par judega.`;
+}
+
+/**
  * Persists delivery zones immediately to localStorage + attempts Supabase cloud sync.
  */
 export async function saveDeliveryZones(

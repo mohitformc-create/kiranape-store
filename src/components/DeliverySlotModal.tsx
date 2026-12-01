@@ -22,6 +22,7 @@ interface DeliverySlotModalProps {
   initialSlotId?: string | null;
   storeAddress?: string;
   deliveryZone?: DeliveryZone | null;
+  isParchiOrder?: boolean;
   onConfirmSlot: (slot: ConfirmedDeliverySlot) => void;
 }
 
@@ -56,6 +57,7 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
   initialMode = 'delivery',
   initialSlotId = null,
   deliveryZone,
+  isParchiOrder = false,
   onConfirmSlot,
 }) => {
   const [mode, setMode] = useState<DeliveryMode>(initialMode);
@@ -238,7 +240,20 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
               <span className="text-stone-500 font-medium truncate max-w-[140px]">
                 {mode === 'pickup' ? 'Pickup:' : `${areaLabel}:`}
               </span>
-              {isFreeEligible ? (
+              {mode === 'pickup' ? (
+                <>
+                  <span className="text-stone-400 line-through shrink-0">
+                    ₹{baseFee.toFixed(2)}
+                  </span>
+                  <span className="text-[#0c831f] font-black shrink-0">FREE</span>
+                </>
+              ) : isParchiOrder ? (
+                <span className="text-stone-900 font-black shrink-0">
+                  {freeThreshold
+                    ? `₹${baseFee} (₹${freeThreshold}+ FREE)`
+                    : `₹${baseFee}`}
+                </span>
+              ) : isFreeEligible ? (
                 <>
                   <span className="text-stone-400 line-through shrink-0">
                     ₹{baseFee.toFixed(2)}

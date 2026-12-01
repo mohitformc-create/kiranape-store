@@ -17,7 +17,7 @@ export const STORE_DEFAULTS: StoreSettings = {
   deliveryCharge: 30,
   adminPin: '@2508',
   telegramBotToken: '9114137658:AAGUWLhcv_ihDIRhZz_F4BrMjI_i3CpdT8M',
-  telegramChatId: '6229341464',
+  telegramChatId: '-1006032349820',
 };
 
 export const CUSTOM_PARCHI_BANNER: PromoBanner = {

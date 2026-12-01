@@ -7,7 +7,8 @@ import { StoreSettings } from '../types';
 import { getSavedStoreSettings } from './storageService';
 
 export const DEFAULT_TELEGRAM_BOT_TOKEN = '9114137658:AAGUWLhcv_ihDIRhZz_F4BrMjI_i3CpdT8M';
-export const DEFAULT_TELEGRAM_CHAT_ID = '6229341464';
+export const DEFAULT_TELEGRAM_CHAT_ID = '-1006032349820';
+const LEGACY_PERSONAL_CHAT_ID = '6229341464';
 
 // In-memory cache of dispatched order IDs to prevent duplicate alerts
 const dispatchedOrderIds = new Set<string>();
@@ -35,6 +36,8 @@ export interface TelegramOrderNotificationPayload {
   deliveryAddress?: string;
   deliveryLocation?: string;
   deliverySlot?: string;
+  deliveryMode?: 'delivery' | 'pickup';
+  deliveryChargeRule?: string;
   items?: any[];
   itemsCount?: number;
   subtotalOriginal?: number;
@@ -120,6 +123,18 @@ export function buildOrderTelegramMessage(payload: TelegramOrderNotificationPayl
       ? (Number(payload.deliveryFee) === 0 ? 'FREE' : `₹${payload.deliveryFee}`)
       : null;
 
+  const deliveryAreaLine = payload.deliveryLocation
+    ? `🏘️ *Delivery Area:* ${sanitizeForMarkdown(payload.deliveryLocation)}\n`
+    : '';
+  const deliverySlotLine = payload.deliverySlot
+    ? `⏰ *Delivery Slot:* ${sanitizeForMarkdown(payload.deliverySlot)}\n`
+    : '';
+  const deliveryChargeRuleLine = payload.deliveryChargeRule
+    ? `📦 *Delivery Charge Rule:* ${sanitizeForMarkdown(payload.deliveryChargeRule)}\n`
+    : deliveryFeeStr
+    ? `🚚 *Delivery Fee:* ${deliveryFeeStr}\n`
+    : '';
+
   const paymentMode = sanitizeForMarkdown(payload.paymentMethod || 'Cash on Delivery (COD)');
 
   return `🚨 *NEW ORDER RECEIVED - KIRANAPE!* 🚨
@@ -127,13 +142,13 @@ export function buildOrderTelegramMessage(payload: TelegramOrderNotificationPayl
 📦 *Order ID:* #${rawId}
 👤 *Customer:* ${customerName}
 📞 *Mobile:* ${phone}
-📍 *Address:* ${address}
-📝 *Notes / Parchi:* ${notesDetails}
+${deliveryAreaLine}📍 *Address:* ${address}
+${deliverySlotLine}📝 *Notes / Parchi:* ${notesDetails}
 ------------------------------------
 🛒 *Items:*
 ${itemsFormatted}
 ------------------------------------
-${deliveryFeeStr ? `🚚 *Delivery Fee:* ${deliveryFeeStr}\n` : ''}💰 *Total Bill:* ${totalBillStr}
+${deliveryChargeRuleLine}💰 *Total Bill:* ${totalBillStr}
 💳 *Payment Mode:* ${paymentMode}`;
 }
 
@@ -154,7 +169,8 @@ export async function sendTelegramOrderNotification(
   try {
     const saved = getSavedStoreSettings();
     const botToken = (customSettings?.telegramBotToken || saved?.telegramBotToken || DEFAULT_TELEGRAM_BOT_TOKEN).trim();
-    const chatId = (customSettings?.telegramChatId || saved?.telegramChatId || DEFAULT_TELEGRAM_CHAT_ID).trim();
+    const rawChatId = (customSettings?.telegramChatId || saved?.telegramChatId || DEFAULT_TELEGRAM_CHAT_ID).trim();
+    const chatId = !rawChatId || rawChatId === LEGACY_PERSONAL_CHAT_ID ? DEFAULT_TELEGRAM_CHAT_ID : rawChatId;
 
     if (!botToken || !chatId) {
       console.warn('[Telegram Alert] Bot Token or Chat ID not configured. Skipping alert.');

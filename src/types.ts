@@ -118,6 +118,7 @@ export interface Order {
   totalSavings: number;
   deliveryFee: number;
   deliveryCharge?: number;
+  deliveryChargeRule?: string;
   totalPayable?: number;
   finalPayableAmount: number;
   totalAmount?: number;
@@ -185,8 +186,12 @@ export interface ParchiOrder {
   address?: string;
   deliveryAddress?: string;
   deliveryLocation?: string;
+  deliverySlot?: string;
+  deliveryMode?: 'delivery' | 'pickup';
+  deliveryFee?: number;
+  deliveryChargeRule?: string;
   notes?: string;
-  items?: string[];
+  items?: any[];
   imageUrl?: string;
   imageBase64?: string;
   slipPhoto?: string;

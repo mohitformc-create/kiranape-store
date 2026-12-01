@@ -681,7 +681,9 @@ export function getSavedStoreSettings(): StoreSettings {
           ? parsed.telegramBotToken
           : STORE_DEFAULTS.telegramBotToken,
       telegramChatId:
-        parsed.telegramChatId && parsed.telegramChatId.trim().length > 0
+        parsed.telegramChatId &&
+        parsed.telegramChatId.trim().length > 0 &&
+        parsed.telegramChatId.trim() !== '6229341464'
           ? parsed.telegramChatId
           : STORE_DEFAULTS.telegramChatId,
     };
@@ -908,6 +910,10 @@ export function saveParchiOrder(orderData: Partial<ParchiOrder> & { customerName
     address,
     deliveryAddress: address,
     deliveryLocation: selectedLoc,
+    deliverySlot: orderData.deliverySlot || 'Home Delivery • Scheduled Slot',
+    deliveryMode: orderData.deliveryMode || 'delivery',
+    deliveryFee: orderData.deliveryFee !== undefined ? Number(orderData.deliveryFee) : 0,
+    deliveryChargeRule: orderData.deliveryChargeRule,
     imageBase64: img,
     imageUrl: img,
     createdAt: formattedDate,
@@ -956,22 +962,48 @@ export function saveParchiOrder(orderData: Partial<ParchiOrder> & { customerName
         customerPhone: phone,
         customerDeviceId: deviceId,
         address,
-        deliverySlot: 'Instant Delivery (Handwritten Parchi)',
+        deliverySlot: newParchi.deliverySlot || 'Home Delivery • Scheduled Slot',
+        deliveryMode: newParchi.deliveryMode || 'delivery',
         deliveryLocation: selectedLoc,
-        items: [
-          {
-            productId: 'parchi-list',
-            name: '📸 Handwritten Grocery List (Parchi)',
-            unit: orderData.notes ? `Note: ${orderData.notes}` : 'Photo Submitted',
-            price: 0,
-            quantity: 1,
-            total: 0,
-          },
-        ],
-        itemsCount: 1,
+        deliveryChargeRule: newParchi.deliveryChargeRule,
+        items:
+          Array.isArray(orderData.items) && orderData.items.length > 0
+            ? orderData.items.map((it: any, idx: number) =>
+                typeof it === 'string'
+                  ? {
+                      productId: `parchi-item-${idx + 1}`,
+                      name: it,
+                      unit: 'Parchi Item',
+                      price: 0,
+                      quantity: 1,
+                      total: 0,
+                    }
+                  : {
+                      productId: it.productId || `parchi-item-${idx + 1}`,
+                      name: it.name || String(it),
+                      unit: it.unit || 'Parchi Item',
+                      price: Number(it.price) || 0,
+                      quantity: Number(it.quantity) || 1,
+                      total: Number(it.total) || 0,
+                    }
+              )
+            : [
+                {
+                  productId: 'parchi-list',
+                  name: '📸 Handwritten Grocery List (Parchi)',
+                  unit: orderData.notes ? `Note: ${orderData.notes}` : 'Photo Submitted',
+                  price: 0,
+                  quantity: 1,
+                  total: 0,
+                },
+              ],
+        itemsCount:
+          Array.isArray(orderData.items) && orderData.items.length > 0
+            ? orderData.items.length
+            : 1,
         subtotalOriginal: 0,
         totalSavings: 0,
-        deliveryFee: 0,
+        deliveryFee: newParchi.deliveryFee || 0,
         finalPayableAmount: 0,
         paymentMethod: 'Cash on Delivery (COD)',
         status: 'New Order',

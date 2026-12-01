@@ -43,8 +43,10 @@ export function mapSupabaseRowToOrder(row: any): Order {
   const status = (row.status || 'received') as OrderStatus;
   const deliverySlot = row.delivery_slot || row.deliverySlot || 'Bharosemand Doorstep Delivery';
 
-  // Extract Area and Delivery Fee if stored either in dedicated columns or in formatted address metadata
+  // Extract Area, Delivery Slot, Delivery Charge Rule, and Delivery Fee if stored in formatted address metadata
   const areaMatch = rawAddress.match(/\[Area:\s*([^\]]+)\]/i);
+  const slotMatch = rawAddress.match(/\[Slot:\s*([^\]]+)\]/i);
+  const ruleMatch = rawAddress.match(/\[ChargeRule:\s*([^\]]+)\]/i);
   const feeMatch = rawAddress.match(/\[Delivery:\s*(?:FREE|₹?(\d+(?:\.\d+)?))\]/i);
   const parsedDeliveryFee =
     row.delivery_fee !== undefined && row.delivery_fee !== null
@@ -60,6 +62,14 @@ export function mapSupabaseRowToOrder(row: any): Order {
     row.delivery_location ||
     row.deliveryLocation ||
     (areaMatch ? areaMatch[1].trim() : 'बैढ़न (Waidhan)');
+  const parsedDeliverySlot =
+    row.delivery_slot ||
+    row.deliverySlot ||
+    (slotMatch ? slotMatch[1].trim() : deliverySlot);
+  const parsedChargeRule =
+    row.delivery_charge_rule ||
+    row.deliveryChargeRule ||
+    (ruleMatch ? ruleMatch[1].trim() : undefined);
   const address = rawAddress;
 
   return {
@@ -72,7 +82,8 @@ export function mapSupabaseRowToOrder(row: any): Order {
     address: address,
     deliveryAddress: address,
     deliveryLocation: deliveryLocation,
-    deliverySlot: deliverySlot,
+    deliverySlot: parsedDeliverySlot,
+    deliveryChargeRule: parsedChargeRule,
     items: rawItems,
     itemsCount: rawItems.length || Number(row.itemsCount) || 1,
     subtotalOriginal: Number(row.subtotalOriginal) || total,
@@ -110,7 +121,9 @@ export async function insertSupabaseOrder(payload: {
   phone?: string;
   address?: string;
   deliveryLocation?: string;
+  deliverySlot?: string;
   deliveryFee?: number;
+  deliveryChargeRule?: string;
   deliveryMode?: 'delivery' | 'pickup';
   items?: any[];
   total?: number;
@@ -124,6 +137,12 @@ export async function insertSupabaseOrder(payload: {
     const metaTags: string[] = [];
     if (payload.deliveryLocation && !baseAddr.includes('[Area:')) {
       metaTags.push(`[Area: ${payload.deliveryLocation}]`);
+    }
+    if (payload.deliverySlot && !baseAddr.includes('[Slot:')) {
+      metaTags.push(`[Slot: ${payload.deliverySlot}]`);
+    }
+    if (payload.deliveryChargeRule && !baseAddr.includes('[ChargeRule:')) {
+      metaTags.push(`[ChargeRule: ${payload.deliveryChargeRule}]`);
     }
     if (payload.deliveryFee !== undefined && !baseAddr.includes('[Delivery:')) {
       const feeNum = Math.max(0, Number(payload.deliveryFee) || 0);

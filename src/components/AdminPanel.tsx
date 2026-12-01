@@ -200,6 +200,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const isBeepAlertEnabledRef = React.useRef(isBeepAlertEnabled);
   isBeepAlertEnabledRef.current = isBeepAlertEnabled;
 
+  const stripAddressMetaTags = (raw?: string): string => {
+    if (!raw) return '';
+    return raw
+      .replace(/\[(?:Area|Slot|ChargeRule|Delivery):[^\]]+\]/gi, '')
+      .replace(/\s*\|\s*(?=\||$)/g, '')
+      .replace(/^\s*\|\s*/, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  };
+
   // Unified Parchi orders derived directly from liveOrders (single source of truth)
   const parchiOrders = React.useMemo<ParchiOrder[]>(() => {
     return liveOrders
@@ -222,6 +232,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         address: o.address,
         deliveryLocation: (o as any).deliveryLocation,
         deliverySlot: o.deliverySlot,
+        deliveryMode: o.deliveryMode,
+        deliveryFee: o.deliveryFee,
+        deliveryChargeRule: o.deliveryChargeRule,
+        items: o.items,
         slipPhoto: (o as any).slipPhoto || o.parchiImageUrl || (o as any).slipImageUrl,
         parchiImageUrl: (o as any).slipPhoto || o.parchiImageUrl || (o as any).slipImageUrl,
         imageBase64: (o as any).slipPhoto || o.parchiImageUrl || (o as any).slipImageUrl,
@@ -2256,10 +2270,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         </button>
                       </div>
 
-                      {/* Address */}
-                      <div className="bg-stone-50 rounded-xl p-2.5 border border-stone-200/80 flex items-start gap-1.5 text-stone-700">
-                        <MapPin className="w-3.5 h-3.5 text-stone-400 mt-0.5 flex-shrink-0" />
-                        <span className="line-clamp-2 leading-relaxed">{order.address}</span>
+                      {/* Address & Area / Delivery Charge Rule */}
+                      <div className="bg-stone-50 rounded-xl p-2.5 border border-stone-200/80 space-y-1.5 text-stone-700">
+                        {order.deliveryLocation && (
+                          <div className="font-bold text-amber-950 flex items-center gap-1.5 text-[11px]">
+                            <MapPin className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" />
+                            <span>Area: {order.deliveryLocation}</span>
+                          </div>
+                        )}
+                        <div className="flex items-start gap-1.5">
+                          <MapPin className="w-3.5 h-3.5 text-stone-400 mt-0.5 flex-shrink-0" />
+                          <span className="line-clamp-2 leading-relaxed">
+                            {stripAddressMetaTags(order.address) || order.address}
+                          </span>
+                        </div>
+                        {order.deliveryChargeRule && (
+                          <div className="text-[10.5px] font-semibold text-emerald-900 bg-emerald-50/90 border border-emerald-200/80 rounded-lg px-2 py-1 leading-snug">
+                            {order.deliveryChargeRule}
+                          </div>
+                        )}
                       </div>
 
                       {/* Handwritten Parchi / Ration Slip Photo Preview (if uploaded) */}
@@ -2701,17 +2730,49 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           </div>
                         </div>
 
-                        {/* Location and Address */}
-                        <div className="bg-stone-50 p-2 rounded-xl border border-stone-200/70 text-[11px] space-y-1">
+                        {/* Location, Time Slot, Delivery Charge Rule & Address */}
+                        <div className="bg-stone-50 p-2.5 rounded-xl border border-stone-200/70 text-[11px] space-y-1.5">
                           {parchi.deliveryLocation && (
-                            <div className="font-bold text-amber-950 flex items-center gap-1">
-                              <MapPin className="w-3 h-3 text-amber-600 flex-shrink-0" />
-                              <span>{parchi.deliveryLocation}</span>
+                            <div className="font-bold text-amber-950 flex items-center gap-1.5">
+                              <MapPin className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" />
+                              <span>Area: {parchi.deliveryLocation}</span>
+                            </div>
+                          )}
+                          {parchi.deliverySlot && (
+                            <div className="font-bold text-stone-900 flex items-center gap-1.5 bg-amber-50 border border-amber-200/80 rounded-lg px-2 py-1">
+                              <Clock className="w-3.5 h-3.5 text-amber-700 flex-shrink-0" />
+                              <span>Slot: {parchi.deliverySlot}</span>
+                            </div>
+                          )}
+                          {parchi.deliveryChargeRule && (
+                            <div className="font-semibold text-emerald-900 bg-emerald-50 border border-emerald-200/80 rounded-lg px-2 py-1 text-[10.5px] leading-snug">
+                              {parchi.deliveryChargeRule}
                             </div>
                           )}
                           <div className="text-stone-700 leading-snug">
-                            {parchi.deliveryAddress}
+                            {stripAddressMetaTags(parchi.deliveryAddress) || parchi.deliveryAddress}
                           </div>
+                          {Array.isArray(parchi.items) && parchi.items.length > 0 && (
+                            <div className="pt-1.5 mt-1 border-t border-stone-200/80 space-y-1">
+                              <span className="text-[10px] font-extrabold uppercase tracking-wider text-stone-500 block">
+                                📝 List Items ({parchi.items.length})
+                              </span>
+                              <ul className="space-y-0.5 text-[11px] text-stone-800 bg-white rounded-lg p-1.5 border border-stone-200/80">
+                                {parchi.items.map((item: any, idx: number) => (
+                                  <li key={idx} className="flex items-center justify-between gap-2">
+                                    <span className="font-semibold truncate">
+                                      {idx + 1}. {item.nameHindi || item.name || item.nameEnglish || 'Item'}
+                                    </span>
+                                    {(item.weight || item.quantity) && (
+                                      <span className="text-[10px] font-bold text-amber-900 bg-amber-50 px-1.5 py-0.5 rounded shrink-0">
+                                        {item.weight || `x${item.quantity}`}
+                                      </span>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
                           {parchi.notes && (
                             <div className="pt-1 mt-1 border-t border-stone-200/80 font-medium text-stone-800 whitespace-pre-line text-[11px] bg-amber-50/50 p-1.5 rounded-lg">
                               {parchi.notes}

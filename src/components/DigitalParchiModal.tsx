@@ -3,33 +3,47 @@ import {
   FileText,
   X,
   Send,
-  ShoppingBag,
   CheckCircle,
   Sparkles,
   Trash2,
   MapPin,
   Phone,
   User,
-  ArrowRight,
-  MessageCircle,
   Copy,
   Check,
+  Clock,
+  ChevronDown,
+  Truck,
+  Store,
 } from 'lucide-react';
 import { StoreSettings } from '../types';
 import {
   saveParchiOrder,
   getSavedCustomerPhone,
   saveCustomerPhone,
-  getCustomerSelectedLocation,
 } from '../services/storageService';
 import { insertSupabaseOrder } from '../services/supabaseOrderService';
 import { dispatchOrderInBackground } from '../services/orderQueueService';
 import { playOrderChime } from '../utils/sound';
+import { getSavedCartAddress, saveCartAddress } from './CartDrawer';
+import {
+  DeliveryZone,
+  getDeliveryZones,
+  getActiveDeliveryZones,
+  formatDeliveryZoneOption,
+  formatParchiDeliveryChargeRule,
+  subscribeToDeliveryZones,
+} from '../services/deliveryZonesService';
+import {
+  DeliverySlotModal,
+  ConfirmedDeliverySlot,
+} from './DeliverySlotModal';
 
 interface DigitalParchiModalProps {
   isOpen: boolean;
   onClose: () => void;
   storeSettings: StoreSettings;
+  deliveryZones?: DeliveryZone[];
 }
 
 // Popular Kirana Quick Add Suggestion Chips
@@ -52,42 +66,65 @@ export const DigitalParchiModal: React.FC<DigitalParchiModalProps> = ({
   isOpen,
   onClose,
   storeSettings,
+  deliveryZones: externalDeliveryZones,
 }) => {
+  const [internalZones, setInternalZones] = useState<DeliveryZone[]>(() => getDeliveryZones());
+
+  useEffect(() => {
+    const unsub = subscribeToDeliveryZones((updated) => {
+      setInternalZones(updated);
+    });
+    return () => unsub();
+  }, []);
+
+  const activeDeliveryZones = getActiveDeliveryZones(
+    externalDeliveryZones && externalDeliveryZones.length > 0
+      ? externalDeliveryZones
+      : internalZones
+  );
+
   const [parchiText, setParchiText] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  const [selectedAreaName, setSelectedAreaName] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [selectedSlot, setSelectedSlot] = useState<ConfirmedDeliverySlot | null>(null);
+  const [isSlotModalOpen, setIsSlotModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [submittedOrderId, setSubmittedOrderId] = useState<string | null>(null);
-  const [submittedWhatsAppUrl, setSubmittedWhatsAppUrl] = useState<string | null>(null);
+  const [submittedMeta, setSubmittedMeta] = useState<{
+    area: string;
+    slot: string;
+    chargeRule: string;
+  } | null>(null);
   const [copiedNotification, setCopiedNotification] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [errors, setErrors] = useState<{
     parchiText?: string;
     customerName?: string;
     customerPhone?: string;
+    area?: string;
+    slot?: string;
     deliveryAddress?: string;
   }>({});
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Load saved phone & location on open
   useEffect(() => {
     if (isOpen) {
       setIsSuccess(false);
       setSubmittedOrderId(null);
-      setSubmittedWhatsAppUrl(null);
+      setSubmittedMeta(null);
+      setSubmitError(null);
       setErrors({});
 
+      const savedAddr = getSavedCartAddress();
       const savedPhone = getSavedCustomerPhone();
-      if (savedPhone) setCustomerPhone(savedPhone);
+      setCustomerName((prev) => prev || savedAddr.fullName || '');
+      setCustomerPhone((prev) => prev || savedAddr.phoneNumber || savedPhone || '');
+      setDeliveryAddress((prev) => prev || savedAddr.fullAddress || '');
 
-      const savedLoc = getCustomerSelectedLocation();
-      if (savedLoc && !deliveryAddress) {
-        setDeliveryAddress(savedLoc);
-      }
-
-      // Auto-focus the notepad textarea after modal transition
       const timer = setTimeout(() => {
         textareaRef.current?.focus();
       }, 150);
@@ -97,14 +134,17 @@ export const DigitalParchiModal: React.FC<DigitalParchiModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Real-time line item counter (counting non-empty lines)
+  const selectedZone =
+    activeDeliveryZones.find((z) => z.name === selectedAreaName) || null;
+  const activeMode = selectedSlot?.mode || 'delivery';
+
+  // Real-time line item counter
   const nonBlankLines = parchiText
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
   const itemsCount = nonBlankLines.length;
 
-  // Quick Chip click handler: Appends new item with numbering
   const handleAddChip = (chipText: string) => {
     setParchiText((prev) => {
       const trimmed = prev.trim();
@@ -115,21 +155,15 @@ export const DigitalParchiModal: React.FC<DigitalParchiModalProps> = ({
       }
       return `${trimmed}\n${formattedEntry}\n`;
     });
-    // Focus back on textarea
     textareaRef.current?.focus();
   };
 
-  // Clear all text
   const handleClear = () => {
-    if (parchiText.trim() && !window.confirm('क्या आप पर्ची की सारी लिस्ट साफ़ करना चाहते हैं?')) {
-      return;
-    }
     setParchiText('');
     setErrors((prev) => ({ ...prev, parchiText: undefined }));
     textareaRef.current?.focus();
   };
 
-  // Copy list text to clipboard
   const handleCopy = () => {
     if (!parchiText.trim()) return;
     navigator.clipboard?.writeText(parchiText);
@@ -137,134 +171,39 @@ export const DigitalParchiModal: React.FC<DigitalParchiModalProps> = ({
     setTimeout(() => setCopiedNotification(false), 2000);
   };
 
-  // Build clean WhatsApp link
-  const buildWhatsAppMessageUrl = (orderId: string, phoneNum?: string, addr?: string, name?: string) => {
-    const rawStorePhone = storeSettings?.whatsapp || storeSettings?.phone || '9424316081';
-    const cleanStorePhone = rawStorePhone.replace(/\D/g, '').slice(-10);
-    const storeTarget = `91${cleanStorePhone}`;
-
-    const storeName = storeSettings?.name || 'Chaurasia Kirana Store';
-    const finalName = (name || customerName).trim() || 'ग्राहक';
-    const finalPhone = (phoneNum || customerPhone).trim() || 'Not provided';
-    const finalAddr = (addr || deliveryAddress).trim() || storeSettings?.serviceArea || 'Waidhan, Singrauli';
-
-    const message = `🛒 *नई डिजिटल किराना पर्ची (Grocery Order List)*
-🏪 *${storeName} (Kiranape Express)*
-━━━━━━━━━━━━━━━━━━━━
-🆔 *पर्ची नंबर:* #${orderId}
-👤 *ग्राहक:* ${finalName}
-📱 *फ़ोन:* ${finalPhone}
-📍 *डिलीवरी पता:* ${finalAddr}
-━━━━━━━━━━━━━━━━━━━━
-📝 *सामान की लिस्ट (Items List):*
-${parchiText.trim()}
-
-━━━━━━━━━━━━━━━━━━━━
-💵 *भुगतान विधि:* कैश ऑन डिलीवरी (Cash on Delivery - COD)
-ℹ️ _कृपया यह सामान पैक करके घर भिजवा दीजिए।_`;
-
-    return `https://wa.me/${storeTarget}?text=${encodeURIComponent(message)}`;
-  };
-
-  // Validation function
-  const validateForm = (requireFullAddress: boolean = true) => {
+  const validateForm = () => {
     const newErrors: typeof errors = {};
 
     if (!parchiText.trim()) {
       newErrors.parchiText = 'कृपया पर्ची में कम से कम 1 सामान का नाम और मात्रा लिखें।';
     }
-
-    if (requireFullAddress) {
-      if (!customerName.trim()) {
-        newErrors.customerName = 'कृपया अपना नाम दर्ज करें।';
-      }
-
-      const cleanPhone = customerPhone.replace(/\D/g, '');
-      if (!cleanPhone || cleanPhone.length < 10) {
-        newErrors.customerPhone = 'कृपया सही 10-अंकों का मोबाइल नंबर दर्ज करें।';
-      }
-
-      if (!deliveryAddress.trim() || deliveryAddress.trim().length < 4) {
-        newErrors.deliveryAddress = 'कृपया पूरा डिलीवरी पता (मकान नंबर / गली / इलाका) दर्ज करें।';
-      }
+    if (!customerName.trim()) {
+      newErrors.customerName = 'कृपया अपना नाम दर्ज करें।';
+    }
+    const cleanPhone = customerPhone.replace(/\D/g, '');
+    if (!cleanPhone || cleanPhone.length < 10) {
+      newErrors.customerPhone = 'कृपया सही 10-अंकों का मोबाइल नंबर दर्ज करें।';
+    }
+    if (!selectedZone) {
+      newErrors.area = 'कृपया अपना डिलीवरी एरिया / कॉलोनी चुनें।';
+    }
+    if (!selectedSlot) {
+      newErrors.slot = 'कृपया डिलीवरी का समय (Delivery Time Slot) चुनें।';
+    }
+    if (activeMode !== 'pickup' && (!deliveryAddress.trim() || deliveryAddress.trim().length < 4)) {
+      newErrors.deliveryAddress = 'कृपया पूरा डिलीवरी पता (मकान नंबर / गली / लैंडमार्क) दर्ज करें।';
     }
 
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
-  // ACTION 1: Send via WhatsApp
-  const handleWhatsAppOrder = () => {
-    if (!parchiText.trim()) {
-      setErrors({ parchiText: 'कृपया पर्ची में सामान का नाम और मात्रा लिखें।' });
-      textareaRef.current?.focus();
-      return;
-    }
-
-    const parchiId = `PRC-${Date.now().toString().slice(-5)}`;
-    const selectedLoc = getCustomerSelectedLocation() || storeSettings.serviceArea || 'Waidhan, Singrauli';
-    const finalName = customerName.trim() || 'Customer';
-    const finalPhone = customerPhone.trim() || '';
-    const finalAddress = deliveryAddress.trim() || selectedLoc;
-
-    if (finalPhone) {
-      saveCustomerPhone(finalPhone);
-    }
-
-    // Persist locally in store records
-    saveParchiOrder({
-      id: parchiId,
-      customerName: finalName,
-      phone: finalPhone,
-      customerPhone: finalPhone,
-      address: finalAddress,
-      deliveryAddress: finalAddress,
-      deliveryLocation: selectedLoc,
-      notes: `📝 डिजिटल पर्ची:\n${parchiText.trim()}`,
-      status: 'Pending',
-    });
-
-    // Background push to Supabase
-    insertSupabaseOrder({
-      id: parchiId,
-      customerName: finalName,
-      phone: finalPhone || 'Not provided',
-      address: finalAddress,
-      items: nonBlankLines.map((item, idx) => ({ name: item, quantity: 1, price: 0, index: idx + 1 })),
-      total: 0,
-      orderType: 'parchi',
-      voiceData: null,
-      parchiData: null,
-      status: 'Pending',
-    }).catch(console.warn);
-
-    dispatchOrderInBackground({
-      id: parchiId,
-      customerName: finalName,
-      phone: finalPhone,
-      address: finalAddress,
-      deliveryLocation: selectedLoc,
-      isParchi: true,
-      orderType: 'parchi',
-      notes: `📝 डिजिटल पर्ची:\n${parchiText.trim()}`,
-    });
-
-    playOrderChime();
-
-    // Trigger WhatsApp deep link
-    const waUrl = buildWhatsAppMessageUrl(parchiId, finalPhone, finalAddress, finalName);
-    window.open(waUrl, '_blank');
-
-    setSubmittedOrderId(parchiId);
-    setSubmittedWhatsAppUrl(waUrl);
-    setIsSuccess(true);
-  };
-
-  // ACTION 2: Direct Store Delivery Order (App Checkout)
+  // Single Primary Action: Store par Order Bhejein
   const handleDirectOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError(null);
 
-    if (!validateForm(true)) {
+    if (!validateForm() || !selectedZone || !selectedSlot) {
       return;
     }
 
@@ -272,25 +211,49 @@ ${parchiText.trim()}
 
     try {
       const parchiId = `PRC-${Date.now().toString().slice(-5)}`;
-      const selectedLoc = getCustomerSelectedLocation() || storeSettings.serviceArea || 'Waidhan, Singrauli';
       const cleanPhone = customerPhone.trim();
+      const deliveryMode = selectedSlot.mode;
+      const deliveryChargeRule = formatParchiDeliveryChargeRule(selectedZone, deliveryMode);
+      const applicableBaseFee = deliveryMode === 'pickup' ? 0 : selectedZone.baseCharge;
+      const finalAddress =
+        deliveryMode === 'pickup'
+          ? deliveryAddress.trim() || 'Chaurasia Kirana Store: बस स्टैंड, बैढ़न'
+          : deliveryAddress.trim();
+
+      const parsedItemsList = nonBlankLines.map((item, idx) => ({
+        name: item,
+        quantity: 1,
+        price: 0,
+        index: idx + 1,
+      }));
 
       saveCustomerPhone(cleanPhone);
+      saveCartAddress({
+        fullName: customerName.trim(),
+        phoneNumber: cleanPhone,
+        fullAddress: deliveryAddress.trim(),
+        locality: selectedZone.name,
+      });
 
-      // 1. Save in local Parchi repository & main orders
+      // 1. Save locally + dispatch Telegram group notification (-1006032349820)
       saveParchiOrder({
         id: parchiId,
         customerName: customerName.trim(),
         phone: cleanPhone,
         customerPhone: cleanPhone,
-        address: deliveryAddress.trim(),
-        deliveryAddress: deliveryAddress.trim(),
-        deliveryLocation: selectedLoc,
+        address: finalAddress,
+        deliveryAddress: finalAddress,
+        deliveryLocation: selectedZone.name,
+        deliverySlot: selectedSlot.slotLabel,
+        deliveryMode,
+        deliveryFee: applicableBaseFee,
+        deliveryChargeRule,
+        items: parsedItemsList,
         notes: `📝 डिजिटल पर्ची:\n${parchiText.trim()}`,
         status: 'Pending',
       });
 
-      // 2. Play store chime & mobile haptic
+      // 2. Audio chime & haptic
       playOrderChime();
       if (typeof navigator !== 'undefined' && navigator.vibrate) {
         try {
@@ -298,13 +261,18 @@ ${parchiText.trim()}
         } catch {}
       }
 
-      // 3. Dispatch in background to Supabase Cloud & Central Express Server
+      // 3. Persist to Supabase Cloud & Central Server with Area, Slot & Delivery Charge Rule
       insertSupabaseOrder({
         id: parchiId,
         customerName: customerName.trim(),
         phone: cleanPhone,
-        address: deliveryAddress.trim(),
-        items: nonBlankLines.map((item, idx) => ({ name: item, quantity: 1, price: 0, index: idx + 1 })),
+        address: finalAddress,
+        deliveryLocation: selectedZone.name,
+        deliverySlot: selectedSlot.slotLabel,
+        deliveryFee: applicableBaseFee,
+        deliveryChargeRule,
+        deliveryMode,
+        items: parsedItemsList,
         total: 0,
         orderType: 'parchi',
         voiceData: null,
@@ -316,26 +284,33 @@ ${parchiText.trim()}
         id: parchiId,
         customerName: customerName.trim(),
         phone: cleanPhone,
-        address: deliveryAddress.trim(),
-        deliveryLocation: selectedLoc,
+        address: finalAddress,
+        deliveryLocation: selectedZone.name,
+        deliverySlot: selectedSlot.slotLabel,
+        deliveryMode,
+        deliveryFee: applicableBaseFee,
+        deliveryChargeRule,
+        items: parsedItemsList,
         isParchi: true,
         orderType: 'parchi',
         notes: `📝 डिजिटल पर्ची:\n${parchiText.trim()}`,
       });
 
-      // 4. Update UI event listeners
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new Event('kiranape_orders_updated'));
         window.dispatchEvent(new Event('storage'));
       }
 
-      const waUrl = buildWhatsAppMessageUrl(parchiId, cleanPhone, deliveryAddress.trim(), customerName.trim());
       setSubmittedOrderId(parchiId);
-      setSubmittedWhatsAppUrl(waUrl);
+      setSubmittedMeta({
+        area: selectedZone.name,
+        slot: selectedSlot.slotLabel,
+        chargeRule: deliveryChargeRule,
+      });
       setIsSuccess(true);
     } catch (err) {
       console.error('Error submitting digital parchi order:', err);
-      alert('ऑर्डर दर्ज करने में कोई समस्या हुई। कृपया दोबारा प्रयास करें या सीधे WhatsApp पर भेजें।');
+      setSubmitError('ऑर्डर दर्ज करने में समस्या हुई। कृपया दोबारा प्रयास करें।');
     } finally {
       setIsSubmitting(false);
     }
@@ -344,11 +319,18 @@ ${parchiText.trim()}
   const handleResetAndClose = () => {
     setIsSuccess(false);
     setParchiText('');
+    setSelectedAreaName('');
+    setSelectedSlot(null);
     setSubmittedOrderId(null);
-    setSubmittedWhatsAppUrl(null);
+    setSubmittedMeta(null);
+    setSubmitError(null);
     setErrors({});
     onClose();
   };
+
+  const dynamicDeliveryInfoText = selectedZone
+    ? formatParchiDeliveryChargeRule(selectedZone, activeMode)
+    : null;
 
   return (
     <div
@@ -365,11 +347,11 @@ ${parchiText.trim()}
               <FileText className="w-5 h-5 stroke-[2.3]" />
             </div>
             <div>
-              <h3 id="digital-parchi-title" className="font-heading font-black text-base sm:text-lg leading-tight flex items-center gap-1.5">
-                <span>📝 डिजिटल किराना पर्ची</span>
-                <span className="bg-amber-400 text-stone-950 text-[10px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider">
-                  Quick Note
-                </span>
+              <h3
+                id="digital-parchi-title"
+                className="font-heading font-black text-base sm:text-lg leading-tight"
+              >
+                📝 डिजिटल किराना पर्ची (Order via List)
               </h3>
               <p className="text-xs text-emerald-100 font-medium">
                 सामान के नाम और मात्रा लिखें, हम पैक करके घर भेज देंगे
@@ -388,7 +370,6 @@ ${parchiText.trim()}
 
         {/* Modal Body */}
         <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4">
-          {/* SUCCESS SCREEN */}
           {isSuccess ? (
             <div className="text-center py-6 sm:py-8 space-y-4 animate-in zoom-in-95 duration-200">
               <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto shadow-md border-4 border-emerald-50 animate-bounce">
@@ -400,12 +381,28 @@ ${parchiText.trim()}
                   Order ID: #{submittedOrderId}
                 </span>
                 <h4 className="font-heading font-black text-xl text-stone-900 mt-2">
-                  आपकी डिजिटल पर्ची दर्ज हो गई है!
+                  आपकी डिजिटल पर्ची स्टोर पर भेज दी गई है!
                 </h4>
                 <p className="text-xs text-stone-600 max-w-sm mx-auto mt-1">
-                  दुकानदार आपकी पर्ची देखकर सामान पैक कर रहे हैं। डिलीवरी पर नकद भुगतान (COD) करें।
+                  दुकानदार आपकी पर्ची देखकर सामान पैक कर रहे हैं। आपके चुने हुए समय स्लॉट पर डिलीवरी मिल जाएगी।
                 </p>
               </div>
+
+              {submittedMeta && (
+                <div className="max-w-md mx-auto bg-stone-50 border border-stone-200 rounded-2xl p-3.5 text-left text-xs space-y-1.5">
+                  <div>
+                    <span className="font-bold text-stone-500">एरिया (Area): </span>
+                    <span className="font-bold text-stone-900">{submittedMeta.area}</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-stone-500">डिलीवरी स्लॉट (Slot): </span>
+                    <span className="font-bold text-emerald-800">{submittedMeta.slot}</span>
+                  </div>
+                  <div className="pt-1.5 border-t border-stone-200 text-[11px] text-amber-900 font-semibold leading-snug">
+                    📦 Delivery Charge Info: {submittedMeta.chargeRule}
+                  </div>
+                </div>
+              )}
 
               {/* Parchi Summary Box */}
               <div className="bg-[#fffdf5] border-2 border-dashed border-amber-300 rounded-2xl p-4 text-left max-w-md mx-auto shadow-2xs">
@@ -420,19 +417,14 @@ ${parchiText.trim()}
                 </pre>
               </div>
 
-              {/* Action Buttons in Success Screen */}
               <div className="pt-2 space-y-2.5 max-w-sm mx-auto">
-                {submittedWhatsAppUrl && (
-                  <a
-                    href={submittedWhatsAppUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full py-3 px-4 bg-[#25D366] hover:bg-[#20bd5a] text-white font-heading font-black text-sm rounded-2xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95"
-                  >
-                    <MessageCircle className="w-4 h-4 fill-white" />
-                    <span>WhatsApp पर भी दुकानदार को सूचित करें</span>
-                  </a>
-                )}
+                <a
+                  href={`tel:${storeSettings.phone || '9424316081'}`}
+                  className="w-full py-2.5 px-4 bg-stone-900 hover:bg-stone-800 text-white font-heading font-bold text-xs rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Phone className="w-4 h-4 text-emerald-400" />
+                  <span>कॉल स्टोर हेल्पलाइन ({storeSettings.phone || '9424316081'})</span>
+                </a>
 
                 <button
                   type="button"
@@ -444,42 +436,39 @@ ${parchiText.trim()}
               </div>
             </div>
           ) : (
-            /* ACTIVE ENTRY FORM */
             <form onSubmit={handleDirectOrder} className="space-y-4">
               {/* RULED NOTEBOOK NOTEPAD CONTAINER */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs px-1">
-                  <label htmlFor="digital-parchi-textarea" className="font-heading font-black text-stone-900 flex items-center gap-1.5">
+                  <label
+                    htmlFor="digital-parchi-textarea"
+                    className="font-heading font-black text-stone-900 flex items-center gap-1.5"
+                  >
                     <span>सामान की लिस्ट लिखें (Type Items Line by Line):</span>
                     <span className="text-rose-600 font-black">*</span>
                   </label>
 
                   <div className="flex items-center gap-2">
-                    {/* Live Line Counter Badge */}
-                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
-                      📝 {itemsCount} {itemsCount === 1 ? 'सामान' : 'सामान'}
+                    <span className="text-[11px] font-bold text-amber-900 tabular-nums">
+                      📝 {itemsCount} सामान
                     </span>
 
-                    {/* Clear Button */}
                     {parchiText.trim() && (
                       <button
                         type="button"
                         onClick={handleClear}
                         className="text-[11px] font-semibold text-rose-600 hover:text-rose-800 flex items-center gap-1 cursor-pointer transition-colors"
-                        title="साफ़ करें"
                       >
                         <Trash2 className="w-3 h-3" />
                         <span>साफ़ करें</span>
                       </button>
                     )}
 
-                    {/* Copy Button */}
                     {parchiText.trim() && (
                       <button
                         type="button"
                         onClick={handleCopy}
                         className="text-[11px] font-semibold text-stone-600 hover:text-stone-900 flex items-center gap-1 cursor-pointer transition-colors"
-                        title="कॉपी करें"
                       >
                         {copiedNotification ? (
                           <>
@@ -497,15 +486,12 @@ ${parchiText.trim()}
                   </div>
                 </div>
 
-                {/* The Ruled Notepad Textarea with red vertical margin rule */}
                 <div className="relative rounded-2xl border-2 border-amber-300/80 bg-[#fffdf5] shadow-xs overflow-hidden transition-all focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-600/20">
-                  {/* Left Red Margin Rule (Authentic Notebook Paper Feel) */}
                   <div className="absolute left-7 top-0 bottom-0 w-px bg-rose-300/80 pointer-events-none" />
-
                   <textarea
                     id="digital-parchi-textarea"
                     ref={textareaRef}
-                    rows={7}
+                    rows={6}
                     value={parchiText}
                     onChange={(e) => {
                       setParchiText(e.target.value);
@@ -516,7 +502,8 @@ ${parchiText.trim()}
                     placeholder={`उदा.\n1. 5 किलो आशीर्वाद आटा\n2. 1 लीटर सरसों तेल\n3. 1 किलो चीनी\n4. 500 ग्राम अरहर दाल\n5. 1 पैकेट टाटा नमक...`}
                     className="w-full pl-10 pr-3.5 py-2.5 bg-transparent text-stone-900 placeholder:text-stone-400 font-sans text-xs sm:text-sm leading-7 resize-y focus:outline-hidden"
                     style={{
-                      backgroundImage: 'repeating-linear-gradient(transparent, transparent 27px, #e8dfc8 28px)',
+                      backgroundImage:
+                        'repeating-linear-gradient(transparent, transparent 27px, #e8dfc8 28px)',
                       backgroundAttachment: 'local',
                     }}
                   />
@@ -551,20 +538,19 @@ ${parchiText.trim()}
                 </div>
               </div>
 
-              {/* CUSTOMER DELIVERY DETAILS */}
+              {/* CUSTOMER DETAILS, MANDATORY AREA & MANDATORY TIME SLOT */}
               <div className="bg-stone-50/80 rounded-2xl p-3 sm:p-3.5 border border-stone-200/80 space-y-3">
                 <div className="flex items-center justify-between border-b border-stone-200 pb-2">
                   <h4 className="font-heading font-black text-xs sm:text-sm text-stone-900 flex items-center gap-1.5">
                     <MapPin className="w-3.5 h-3.5 text-emerald-700" />
-                    <span>डिलीवरी की जानकारी (Doorstep Details)</span>
+                    <span>डिलीवरी की जानकारी (Customer & Slot Details)</span>
                   </h4>
-                  <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded">
+                  <span className="text-[10px] font-bold text-emerald-800">
                     COD Only
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {/* Name Input */}
                   <div>
                     <label className="block text-[11px] font-bold text-stone-700 mb-1">
                       आपका नाम (Customer Name) <span className="text-rose-600">*</span>
@@ -576,22 +562,24 @@ ${parchiText.trim()}
                         value={customerName}
                         onChange={(e) => {
                           setCustomerName(e.target.value);
-                          if (errors.customerName) setErrors((prev) => ({ ...prev, customerName: undefined }));
+                          if (errors.customerName)
+                            setErrors((prev) => ({ ...prev, customerName: undefined }));
                         }}
                         placeholder="उदा. राहुल शर्मा"
                         className={`w-full pl-8 pr-3 py-2 bg-white rounded-xl text-xs border font-medium focus:outline-hidden transition-colors ${
                           errors.customerName
                             ? 'border-rose-400 ring-1 ring-rose-300'
-                            : 'border-stone-200 focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600'
+                            : 'border-stone-200 focus:border-emerald-600'
                         }`}
                       />
                     </div>
                     {errors.customerName && (
-                      <p className="text-[10px] font-semibold text-rose-600 mt-0.5">{errors.customerName}</p>
+                      <p className="text-[10px] font-semibold text-rose-600 mt-0.5">
+                        {errors.customerName}
+                      </p>
                     )}
                   </div>
 
-                  {/* Phone Input */}
                   <div>
                     <label className="block text-[11px] font-bold text-stone-700 mb-1">
                       मोबाइल नंबर (10-Digit Mobile) <span className="text-rose-600">*</span>
@@ -605,80 +593,190 @@ ${parchiText.trim()}
                         onChange={(e) => {
                           const val = e.target.value.replace(/\D/g, '');
                           setCustomerPhone(val);
-                          if (errors.customerPhone) setErrors((prev) => ({ ...prev, customerPhone: undefined }));
+                          if (errors.customerPhone)
+                            setErrors((prev) => ({ ...prev, customerPhone: undefined }));
                         }}
                         placeholder="उदा. 9876543210"
                         className={`w-full pl-8 pr-3 py-2 bg-white rounded-xl text-xs border font-medium focus:outline-hidden transition-colors ${
                           errors.customerPhone
                             ? 'border-rose-400 ring-1 ring-rose-300'
-                            : 'border-stone-200 focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600'
+                            : 'border-stone-200 focus:border-emerald-600'
                         }`}
                       />
                     </div>
                     {errors.customerPhone && (
-                      <p className="text-[10px] font-semibold text-rose-600 mt-0.5">{errors.customerPhone}</p>
+                      <p className="text-[10px] font-semibold text-rose-600 mt-0.5">
+                        {errors.customerPhone}
+                      </p>
                     )}
                   </div>
                 </div>
 
-                {/* Delivery Address Input */}
+                {/* Mandatory Delivery Area / Colony Dropdown */}
                 <div>
-                  <label className="block text-[11px] font-bold text-stone-700 mb-1">
-                    पूरा पता (Full Doorstep Address & Landmark) <span className="text-rose-600">*</span>
+                  <label
+                    htmlFor="digital-parchi-area-select"
+                    className="block text-[11px] font-bold text-stone-700 mb-1"
+                  >
+                    अपना एरिया / कॉलोनी चुनें (Select Area) <span className="text-rose-600">*</span>
                   </label>
-                  <input
-                    type="text"
-                    value={deliveryAddress}
-                    onChange={(e) => {
-                      setDeliveryAddress(e.target.value);
-                      if (errors.deliveryAddress) setErrors((prev) => ({ ...prev, deliveryAddress: undefined }));
-                    }}
-                    placeholder="मकान नंबर, गली, लैंडमार्क, वार्ड / कॉलोनी..."
-                    className={`w-full px-3 py-2 bg-white rounded-xl text-xs border font-medium focus:outline-hidden transition-colors ${
-                      errors.deliveryAddress
-                        ? 'border-rose-400 ring-1 ring-rose-300'
-                        : 'border-stone-200 focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600'
-                    }`}
-                  />
-                  {errors.deliveryAddress && (
-                    <p className="text-[10px] font-semibold text-rose-600 mt-0.5">{errors.deliveryAddress}</p>
+                  <div className="relative">
+                    <MapPin className="w-4 h-4 text-[#0c831f] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <select
+                      id="digital-parchi-area-select"
+                      value={selectedAreaName}
+                      onChange={(e) => {
+                        setSelectedAreaName(e.target.value);
+                        if (errors.area) setErrors((prev) => ({ ...prev, area: undefined }));
+                      }}
+                      className={`w-full min-h-[42px] pl-9 pr-9 py-2 bg-white text-stone-900 rounded-xl text-xs font-bold border appearance-none cursor-pointer focus:outline-hidden transition-colors ${
+                        errors.area
+                          ? 'border-rose-400 ring-1 ring-rose-300'
+                          : 'border-stone-200 focus:border-emerald-600'
+                      }`}
+                    >
+                      <option value="">-- अपना एरिया / कॉलोनी चुनें (Select Area) --</option>
+                      {activeDeliveryZones.map((zone) => (
+                        <option key={zone.id} value={zone.name}>
+                          {formatDeliveryZoneOption(zone)}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-4 h-4 text-stone-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                  {errors.area && (
+                    <p className="text-[10px] font-semibold text-rose-600 mt-0.5">{errors.area}</p>
                   )}
                 </div>
+
+                {/* Mandatory Delivery Time Slot Selector */}
+                <div>
+                  <label className="block text-[11px] font-bold text-stone-700 mb-1">
+                    डिलीवरी का समय चुनें (Delivery Time Slot) <span className="text-rose-600">*</span>
+                  </label>
+                  <div
+                    className={`p-3 rounded-xl border flex items-center justify-between gap-2.5 transition-colors ${
+                      selectedSlot
+                        ? 'bg-emerald-50/80 border-emerald-300'
+                        : errors.slot
+                        ? 'bg-rose-50/40 border-rose-400'
+                        : 'bg-white border-stone-200'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                          selectedSlot
+                            ? 'bg-[#0c831f] text-white'
+                            : 'bg-stone-100 text-stone-500'
+                        }`}
+                      >
+                        {selectedSlot?.mode === 'pickup' ? (
+                          <Store className="w-4 h-4" />
+                        ) : selectedSlot ? (
+                          <Truck className="w-4 h-4" />
+                        ) : (
+                          <Clock className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <span className="text-[10px] font-bold uppercase tracking-wide text-stone-500 block">
+                          {selectedSlot
+                            ? selectedSlot.mode === 'pickup'
+                              ? 'Pickup From Store'
+                              : 'Home Delivery Slot'
+                            : 'Time Slot Required'}
+                        </span>
+                        <p className="font-heading font-bold text-xs text-stone-900 leading-snug mt-0.5">
+                          {selectedSlot
+                            ? selectedSlot.slotLabel
+                            : 'आज या कल का डिलीवरी स्लॉट चुनें'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      id="digital-parchi-select-slot-btn"
+                      onClick={() => setIsSlotModalOpen(true)}
+                      className="px-3 py-2 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold shrink-0 cursor-pointer whitespace-nowrap transition-colors"
+                    >
+                      {selectedSlot ? 'Change' : 'Select Slot'}
+                    </button>
+                  </div>
+                  {errors.slot && (
+                    <p className="text-[10px] font-semibold text-rose-600 mt-0.5">{errors.slot}</p>
+                  )}
+                </div>
+
+                {/* Delivery Address Input */}
+                {activeMode !== 'pickup' && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-stone-700 mb-1">
+                      पूरा पता (Full Doorstep Address & Landmark) <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={deliveryAddress}
+                      onChange={(e) => {
+                        setDeliveryAddress(e.target.value);
+                        if (errors.deliveryAddress)
+                          setErrors((prev) => ({ ...prev, deliveryAddress: undefined }));
+                      }}
+                      placeholder="मकान नंबर, गली, लैंडमार्क, वार्ड..."
+                      className={`w-full px-3 py-2 bg-white rounded-xl text-xs border font-medium focus:outline-hidden transition-colors ${
+                        errors.deliveryAddress
+                          ? 'border-rose-400 ring-1 ring-rose-300'
+                          : 'border-stone-200 focus:border-emerald-600'
+                      }`}
+                    />
+                    {errors.deliveryAddress && (
+                      <p className="text-[10px] font-semibold text-rose-600 mt-0.5">
+                        {errors.deliveryAddress}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
-              {/* ACTION BUTTONS (Two clear, prominent options) */}
-              <div className="pt-1 space-y-2.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {/* Button 1: Send via WhatsApp */}
-                  <button
-                    type="button"
-                    id="digital-parchi-whatsapp-btn"
-                    onClick={handleWhatsAppOrder}
-                    disabled={!parchiText.trim() || isSubmitting}
-                    className="w-full py-3 px-4 bg-[#25D366] hover:bg-[#20bd5a] active:scale-[0.98] disabled:opacity-50 text-white font-heading font-black text-xs sm:text-sm rounded-2xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
-                    title="पर्ची सीधे व्हाट्सएप पर भेजें"
-                  >
-                    <MessageCircle className="w-4 h-4 fill-white" />
-                    <span>📲 WhatsApp पर पर्ची भेजें</span>
-                  </button>
+              {/* DYNAMIC DELIVERY CHARGE INFO BOX (Right Above Submit Button) */}
+              <div
+                className={`rounded-2xl p-3.5 border text-xs leading-relaxed font-semibold ${
+                  dynamicDeliveryInfoText
+                    ? 'bg-emerald-50/90 border-emerald-300 text-emerald-950'
+                    : 'bg-amber-50/80 border-amber-200 text-amber-950'
+                }`}
+              >
+                {dynamicDeliveryInfoText ? (
+                  <span>📦 Delivery Charge Info: {dynamicDeliveryInfoText}</span>
+                ) : (
+                  <span>
+                    📦 Delivery Charge Info: डिलीवरी चार्ज और फ्री डिलीवरी की जानकारी देखने के लिए ऊपर अपना एरिया / कॉलोनी चुनें।
+                  </span>
+                )}
+              </div>
 
-                  {/* Button 2: Direct Store Delivery Order */}
-                  <button
-                    type="submit"
-                    id="digital-parchi-direct-order-btn"
-                    disabled={!parchiText.trim() || isSubmitting}
-                    className="w-full py-3 px-4 bg-gradient-to-r from-emerald-800 to-teal-800 hover:from-emerald-700 hover:to-teal-700 active:scale-[0.98] disabled:opacity-50 text-white font-heading font-black text-xs sm:text-sm rounded-2xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
-                    title="दुकान पर डायरेक्ट आर्डर दर्ज करें"
-                  >
-                    <ShoppingBag className="w-4 h-4" />
-                    <span>{isSubmitting ? 'ऑर्डर दर्ज हो रहा है...' : '🛒 सीधे आर्डर करें (COD)'}</span>
-                  </button>
+              {submitError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+                  {submitError}
                 </div>
+              )}
+
+              {/* SINGLE PRIMARY ACTION BUTTON: Store par Order Bhejein */}
+              <div className="pt-1 space-y-2.5">
+                <button
+                  type="submit"
+                  id="digital-parchi-direct-order-btn"
+                  disabled={isSubmitting}
+                  className="w-full min-h-[46px] py-3.5 px-4 bg-[#0c831f] hover:bg-[#0a731b] active:scale-[0.98] disabled:opacity-50 text-white font-heading font-black text-sm rounded-2xl shadow-lg shadow-emerald-900/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>{isSubmitting ? 'ऑर्डर भेजा जा रहा है...' : 'Store par Order Bhejein'}</span>
+                </button>
 
                 <div className="flex items-center justify-center gap-3 text-[11px] text-stone-500 font-medium text-center">
                   <span>✓ नकद भुगतान (COD)</span>
                   <span>•</span>
-                  <span>✓ कोई मिनिमम आर्डर नहीं</span>
+                  <span>✓ समय पर डिलीवरी</span>
                   <span>•</span>
                   <span>✓ शुद्ध व ताज़ा सामान</span>
                 </div>
@@ -687,6 +785,23 @@ ${parchiText.trim()}
           )}
         </div>
       </div>
+
+      {/* Same Delivery Slot Picker Modal as Regular Cart Checkout */}
+      <DeliverySlotModal
+        isOpen={isSlotModalOpen}
+        onClose={() => setIsSlotModalOpen(false)}
+        subtotal={0}
+        isParchiOrder
+        initialMode={activeMode}
+        initialSlotId={selectedSlot?.slotId || null}
+        storeAddress={storeSettings.address || 'थाना रोड, बैढ़न (10:00 AM - 9:00 PM)'}
+        deliveryZone={selectedZone}
+        onConfirmSlot={(slot) => {
+          setSelectedSlot(slot);
+          setIsSlotModalOpen(false);
+          if (errors.slot) setErrors((prev) => ({ ...prev, slot: undefined }));
+        }}
+      />
     </div>
   );
 };

@@ -898,6 +898,7 @@ export default function App() {
           phone: sanitizedPhone,
           address: sanitizedAddress,
           deliveryLocation: selectedLoc,
+          deliverySlot: sanitizedSlot,
           deliveryFee,
           deliveryMode: effectiveMode,
           items: orderItems || [],
@@ -1663,6 +1664,7 @@ export default function App() {
         storeSettings={storeSettings}
         catalogProducts={products}
         onAddToCart={handleAddToCart}
+        deliveryZones={deliveryZones}
       />
 
       {/* 4.55. Interactive Digital Parchi (Type Grocery List) Notepad Modal */}
@@ -1670,6 +1672,7 @@ export default function App() {
         isOpen={isDigitalParchiOpen}
         onClose={() => setIsDigitalParchiOpen(false)}
         storeSettings={storeSettings}
+        deliveryZones={deliveryZones}
       />
 
       {/* 4.6. Smart Voice-to-Note Grocery Ordering Modal */}
