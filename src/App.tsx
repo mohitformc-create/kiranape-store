@@ -101,10 +101,13 @@ import { CategoryTileGrid } from './components/CategoryTileGrid';
 import { CategoriesScreen } from './components/CategoriesScreen';
 import { CategoryDetailView } from './components/CategoryDetailView';
 import { BottomNavBar } from './components/BottomNavBar';
-import { CartDrawer, SavedCartAddress, getSavedCartAddress } from './components/CartDrawer';
+import { CartDrawer, SavedCartAddress, getSavedCartAddress, saveCartAddress } from './components/CartDrawer';
 import { CheckoutModal } from './components/CheckoutModal';
 import { ConfirmedDeliverySlot, DeliveryMode } from './components/DeliverySlotModal';
 import { NewArrivalsShelf } from './components/NewArrivalsShelf';
+import { BestDealsShelf } from './components/BestDealsShelf';
+import { DeliveryAreaSheet } from './components/DeliveryAreaSheet';
+import { OffersBottomSheet } from './components/OffersBottomSheet';
 import { OrderConfirmationModal } from './components/OrderConfirmationModal';
 import { AdminPanel } from './components/AdminPanel';
 import { AuthModal } from './components/AuthModal';
@@ -178,6 +181,8 @@ export default function App() {
   const [isDigitalParchiOpen, setIsDigitalParchiOpen] = useState(false);
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [isLaunchModalOpen, setIsLaunchModalOpen] = useState(false);
+  const [isAreaSelectorOpen, setIsAreaSelectorOpen] = useState(false);
+  const [isOffersSheetOpen, setIsOffersSheetOpen] = useState(false);
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
 
   // Cart & Checkout Slot / Coupon / Delivery Zones State
@@ -187,6 +192,19 @@ export default function App() {
   const [deliveryZones, setDeliveryZones] = useState<DeliveryZone[]>(() => getDeliveryZones());
   const [cartSavedAddress, setCartSavedAddress] = useState<SavedCartAddress>(() => getSavedCartAddress());
   const supabaseProductsRef = useRef<Product[]>([]);
+
+  const selectedDeliveryZone = useMemo(
+    () => resolveSelectedDeliveryZone(deliveryZones, cartSavedAddress.locality),
+    [deliveryZones, cartSavedAddress.locality]
+  );
+
+  const handleSelectDeliveryZone = useCallback((zone: DeliveryZone) => {
+    setCartSavedAddress((prev) => {
+      const updated: SavedCartAddress = { ...prev, locality: zone.name };
+      saveCartAddress(updated);
+      return updated;
+    });
+  }, []);
 
   // Admin PIN verification and Direct Link (#admin) state
   const [isAdminPinModalOpen, setIsAdminPinModalOpen] = useState(false);
@@ -1138,7 +1156,7 @@ export default function App() {
 
   // Otherwise, render Customer View (Default App)
   return (
-    <div className="min-h-screen bg-stone-100 flex flex-col selection:bg-emerald-600 selection:text-white pb-28 sm:pb-32 w-full max-w-full overflow-x-hidden">
+    <div className="min-h-screen bg-white flex flex-col selection:bg-[#0E7A35] selection:text-white pb-32 sm:pb-36 w-full max-w-full overflow-x-hidden">
       {/* Lightweight Stayfree Reward Notification (Auto-clears in 2.8s) */}
       {rewardToast && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] max-w-md w-[92%] sm:w-auto px-4 py-2.5 rounded-2xl bg-pink-700/95 text-white backdrop-blur-md shadow-2xl border border-pink-500/60 flex items-center justify-between gap-3 text-xs font-semibold animate-in fade-in slide-in-from-top-4 duration-200">
@@ -1214,10 +1232,17 @@ export default function App() {
             onOpenVoiceModal={() => setIsVoiceModalOpen(true)}
             onOpenDigitalParchiModal={() => setIsDigitalParchiOpen(true)}
             onOpenLaunchPoster={() => setIsLaunchModalOpen(true)}
+            selectedAreaName={selectedDeliveryZone.name}
+            onOpenAreaSelector={() => setIsAreaSelectorOpen(true)}
+            isAdminAuthenticated={isAdminAuthenticated}
+            onOpenAdminPortal={() => {
+              setCurrentView('admin');
+              window.location.hash = '#admin';
+            }}
           />
 
           {/* Main Content Area */}
-          <main className="max-w-6xl mx-auto w-full px-2 sm:px-4 pt-1 sm:pt-2 flex-1">
+          <main className="max-w-5xl mx-auto w-full px-3.5 sm:px-5 pt-2 sm:pt-3 flex-1">
 
         {/* CONDITIONAL RENDERING: 
             1. Search Results (if user entered search text)
@@ -1323,61 +1348,88 @@ export default function App() {
             onSecretAdminTrigger={handleSecretAdminAccess}
           />
         ) : (
-          /* 3. CLEAN AMAZON FRESH STYLE HOME EXPERIENCE: CATEGORIES + DIRECT PRODUCTS GRID */
-          <div className="pb-8 space-y-4 sm:space-y-5">
-            {/* Blinkit-Style Auto-Sliding Carousel Engine with Direct + ADD & Deep Linking */}
-            <HomeBannerCarousel
-              banners={banners}
-              products={products}
-              cartQuantities={cartQuantities}
-              onAddToCart={handleAddToCart}
-              onUpdateQuantity={handleUpdateQuantity}
-              onOpenDigitalParchi={() => setIsDigitalParchiOpen(true)}
-              onOpenParchiUpload={() => setIsParchiModalOpen(true)}
-              onSelectCategory={(catName) => {
-                setSelectedCategory(catName as ProductCategory);
-                setIsCategoriesScreenOpen(false);
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              onSelectProduct={(prod) => {
-                if (prod.category) {
-                  setSelectedCategory(prod.category as ProductCategory);
+          /* 3. CLEAN AMAZON FRESH STYLE HOME EXPERIENCE */
+          <div className="pb-8 space-y-6 sm:space-y-8">
+            {/* Rounded-Square Auto-Sliding Hero Banner Carousel (full-bleed peek on mobile) */}
+            <div className="-mx-3.5 sm:-mx-5">
+              <HomeBannerCarousel
+                banners={banners}
+                products={products}
+                cartQuantities={cartQuantities}
+                onAddToCart={handleAddToCart}
+                onUpdateQuantity={handleUpdateQuantity}
+                onOpenDigitalParchi={() => setIsDigitalParchiOpen(true)}
+                onOpenParchiUpload={() => setIsParchiModalOpen(true)}
+                onSelectCategory={(catName) => {
+                  setSelectedCategory(catName as ProductCategory);
                   setIsCategoriesScreenOpen(false);
                   window.scrollTo({ top: 0, behavior: 'smooth' });
-                }
-              }}
-              onClaimStayfreeDeal={handleClaimStayfreeDeal}
-              onFilterParleBiscuits={handleFilterParleBiscuits}
-              whatsappNumber={storeSettings.phone || '9424316081'}
-            />
+                }}
+                onSelectProduct={(prod) => {
+                  if (prod.category) {
+                    setSelectedCategory(prod.category as ProductCategory);
+                    setIsCategoriesScreenOpen(false);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
+                }}
+                onClaimStayfreeDeal={handleClaimStayfreeDeal}
+                onFilterParleBiscuits={handleFilterParleBiscuits}
+                whatsappNumber={storeSettings.phone || '9424316081'}
+              />
+            </div>
 
-
-
-            {/* Home Quick Parchi Actions */}
-            <div className="flex flex-wrap items-center justify-center gap-3 px-2 py-1">
+            {/* Easy Parchi Order Action Cards (Side-by-Side) */}
+            <section aria-label="Quick Parchi Ordering" className="grid grid-cols-2 gap-3">
               <button
                 type="button"
                 id="home-digital-parchi-pill"
                 onClick={() => setIsDigitalParchiOpen(true)}
-                className="group inline-flex items-center justify-center gap-2.5 min-h-[52px] px-6 py-3 rounded-2xl bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500 hover:brightness-105 text-stone-950 text-sm sm:text-base font-heading font-black shadow-lg shadow-amber-500/20 border-2 border-amber-300/80 active:scale-[0.97] transition-all cursor-pointer"
+                className="group text-left p-3.5 sm:p-4 rounded-[18px] bg-[#FFF9E6] hover:bg-[#FFF3CC] border border-[#F3E2AC] transition-all active:scale-[0.98] cursor-pointer flex items-center gap-3 min-h-[76px]"
               >
-                <span className="w-8 h-8 rounded-xl bg-white/85 text-amber-800 flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
-                  <PenLine className="w-4 h-4 stroke-[2.5]" />
+                <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-[14px] bg-white text-lg sm:text-xl flex items-center justify-center shadow-2xs shrink-0">
+                  📝
                 </span>
-                <span>✍️ पर्ची टाइप करें</span>
+                <div className="min-w-0 flex-1">
+                  <span className="font-heading font-bold text-[13px] sm:text-sm text-[#1F2937] leading-snug block">
+                    पर्ची टाइप करें
+                  </span>
+                  <span className="text-[11px] font-medium text-[#7A5600] block mt-0.5 truncate">
+                    Type List
+                  </span>
+                </div>
               </button>
+
               <button
                 type="button"
                 id="home-parchi-photo-pill"
                 onClick={() => setIsParchiModalOpen(true)}
-                className="inline-flex items-center gap-2 min-h-[48px] px-4 py-2.5 rounded-2xl bg-white hover:bg-emerald-50/90 border border-stone-200 hover:border-emerald-300 text-stone-800 hover:text-emerald-900 text-xs sm:text-sm font-heading font-bold shadow-xs active:scale-95 transition-all cursor-pointer"
+                className="group text-left p-3.5 sm:p-4 rounded-[18px] bg-[#ECF9F1] hover:bg-[#DFF4E7] border border-[#CBEAD7] transition-all active:scale-[0.98] cursor-pointer flex items-center gap-3 min-h-[76px]"
               >
-                <span className="text-base">📸</span>
-                <span>पर्ची की फोटो भेजें</span>
+                <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-[14px] bg-white text-lg sm:text-xl flex items-center justify-center shadow-2xs shrink-0">
+                  📸
+                </span>
+                <div className="min-w-0 flex-1">
+                  <span className="font-heading font-bold text-[13px] sm:text-sm text-[#1F2937] leading-snug block">
+                    पर्ची फोटो भेजें
+                  </span>
+                  <span className="text-[11px] font-medium text-[#0E7A35] block mt-0.5 truncate">
+                    Upload Parchi
+                  </span>
+                </div>
               </button>
-            </div>
+            </section>
 
-            {/* 4. "Browse Categories" Grid (3-column Blinkit/Zepto grid) */}
+            {/* Horizontal Shelf 1: Best Deals */}
+            <BestDealsShelf
+              products={products}
+              cartQuantities={cartQuantities}
+              onAddToCart={handleAddToCart}
+              onUpdateQuantity={handleUpdateQuantity}
+              isAdmin={isAdminAuthenticated}
+              onQuickEdit={handleOpenQuickEdit}
+            />
+
+            {/* 4-Column Minimal Category Grid (Grouped by Section) */}
             <div id="category-grid-section">
               <CategoryTileGrid
                 department={selectedDepartment}
@@ -1386,12 +1438,7 @@ export default function App() {
                 onSelectCategory={(catName) => {
                   setSelectedCategory(catName as ProductCategory);
                   setIsCategoriesScreenOpen(false);
-                  const el = document.getElementById('all-products-section');
-                  if (el) {
-                    el.scrollIntoView({ behavior: 'smooth' });
-                  } else {
-                    window.scrollTo({ top: 400, behavior: 'smooth' });
-                  }
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 onViewAllClick={() => {
                   setIsCategoriesScreenOpen(true);
@@ -1401,7 +1448,7 @@ export default function App() {
               />
             </div>
 
-            {/* 4.5. "🆕 नया स्टॉक (New Arrivals)" Horizontal Scrollable Shelf */}
+            {/* Horizontal Shelf 2: New Arrivals */}
             <NewArrivalsShelf
               products={products}
               cartQuantities={cartQuantities}
@@ -1411,7 +1458,7 @@ export default function App() {
               onQuickEdit={handleOpenQuickEdit}
             />
 
-            {/* 5. "Taaza Samaan & Daily Essentials" Horizontal Product Tray */}
+            {/* Horizontal Shelf 3: Popular Items */}
             <div id="daily-essentials-section">
               <DailyEssentialsTray
                 products={products}
@@ -1423,36 +1470,36 @@ export default function App() {
               />
             </div>
 
-            {/* All Products Grid */}
+            {/* Explore All Kirana Products Grid */}
             <div id="all-products-section" className="pt-2">
-              <div className="flex items-center justify-between mb-3 px-1">
+              <div className="flex items-end justify-between mb-3.5 px-0.5 gap-2">
                 <div>
-                  <h3 className="font-heading font-black text-base sm:text-lg text-stone-900 tracking-tight">
-                    Explore All Kirana Products
+                  <h3 className="font-heading font-bold text-[17px] sm:text-lg text-[#111827] tracking-tight">
+                    Explore All Groceries
                   </h3>
-                  <p className="text-xs text-stone-500 font-medium">
-                    Shuddh kirana & daily essentials, seedhe aapke ghar tak
+                  <p className="text-xs text-[#6B7280] mt-0.5">
+                    Fresh kirana &amp; daily essentials delivered to your doorstep
                   </p>
                 </div>
-                <span className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
-                  {products.length} Products
+                <span className="text-xs font-medium text-[#6B7280] tabular-nums whitespace-nowrap">
+                  {products.length} items
                 </span>
               </div>
 
               {products.length === 0 ? (
-                <div className="bg-white rounded-3xl p-8 sm:p-12 text-center border border-stone-200 shadow-xs my-4 max-w-md mx-auto">
-                  <div className="w-16 h-16 rounded-3xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-3.5 border border-emerald-100 shadow-2xs">
-                    <ShoppingBasket className="w-8 h-8 stroke-[1.8] text-emerald-600" />
+                <div className="bg-[#FAFBF9] rounded-[20px] p-8 sm:p-12 text-center border border-[#E6EFE9] my-4 max-w-md mx-auto">
+                  <div className="w-14 h-14 rounded-2xl bg-[#E8F8EE] text-[#0E7A35] flex items-center justify-center mx-auto mb-3.5">
+                    <ShoppingBasket className="w-7 h-7 stroke-[1.8]" />
                   </div>
-                  <h4 className="font-heading font-black text-stone-900 text-base sm:text-lg">
+                  <h4 className="font-heading font-bold text-[#111827] text-base sm:text-lg">
                     इस कैटेगरी में नए प्रोडक्ट्स जल्द जोड़े जा रहे हैं!
                   </h4>
-                  <p className="text-xs text-stone-500 max-w-sm mx-auto mt-1 font-medium leading-relaxed">
+                  <p className="text-xs text-[#6B7280] max-w-sm mx-auto mt-1 leading-relaxed">
                     Fresh stocks arriving soon at Waidhan store.
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 sm:gap-4">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 sm:gap-4">
                   {products.map((product) => (
                     <ProductCard
                       key={product.id}
@@ -1475,13 +1522,16 @@ export default function App() {
       </>
       )}
 
-      {/* Fixed Bottom Navigation Bar: Home | Order Again | Categories | 📸 Order via Parchi */}
+      {/* Fixed Bottom Free-Delivery Progress, Offers & Navigation Bar */}
       <BottomNavBar
         currentCategory={selectedCategory}
         isSearching={Boolean(searchQuery.trim())}
         cartItemCount={totalCartCount}
         cartTotalAmount={cartTotalAmount}
         cartItems={cartItems}
+        selectedDeliveryZone={selectedDeliveryZone}
+        deliveryMode={deliveryMode}
+        appliedCouponCode={appliedCouponCode}
         isOrderAgainActive={isTrackerOpen}
         isCategoriesActive={isCategoriesScreenOpen || (selectedCategory !== 'All' && !searchQuery.trim() && !isTrackerOpen)}
         onGoHome={() => {
@@ -1501,11 +1551,12 @@ export default function App() {
         }}
         onOpenParchi={() => setIsParchiModalOpen(true)}
         onOpenCart={() => setIsCartOpen(true)}
+        onOpenOffers={() => setIsOffersSheetOpen(true)}
       />
 
       {/* Customer Footer with dynamic store settings */}
       {!isCategoriesScreenOpen && (
-      <footer className="mt-16 bg-white border-t border-stone-200 pt-8 pb-24 sm:pb-12 px-4 text-xs text-stone-500">
+      <footer className="mt-14 bg-[#F9FBF9] border-t border-[#E6EFE9] pt-8 pb-28 sm:pb-24 px-4 text-xs text-stone-500">
         <div className="max-w-6xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4 text-center md:text-left">
           <div>
             <div className="flex items-center justify-center md:justify-start gap-2 text-stone-900 font-heading font-extrabold text-base">
@@ -1601,7 +1652,29 @@ export default function App() {
         </div>
       )}
 
-      {/* MODALS */}
+      {/* MODALS & SHEETS */}
+
+      {/* 0. Delivery Area Selector Sheet */}
+      <DeliveryAreaSheet
+        isOpen={isAreaSelectorOpen}
+        onClose={() => setIsAreaSelectorOpen(false)}
+        deliveryZones={deliveryZones}
+        selectedAreaName={selectedDeliveryZone.name}
+        onSelectArea={handleSelectDeliveryZone}
+      />
+
+      {/* 0.5. Slide-Up Offers & Area Delivery Rules Sheet */}
+      <OffersBottomSheet
+        isOpen={isOffersSheetOpen}
+        onClose={() => setIsOffersSheetOpen(false)}
+        cartItems={cartItems}
+        appliedCouponCode={appliedCouponCode}
+        onApplyCoupon={setAppliedCouponCode}
+        deliveryZones={deliveryZones}
+        selectedAreaName={selectedDeliveryZone.name}
+        onSelectArea={handleSelectDeliveryZone}
+        onOpenCart={() => setIsCartOpen(true)}
+      />
 
       {/* 1. Customer Authentication Modal */}
       <AuthModal

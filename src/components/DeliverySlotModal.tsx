@@ -33,21 +33,62 @@ interface TimeWindowDef {
   endHour: number;
 }
 
-const TWO_HOUR_WINDOWS: TimeWindowDef[] = [
-  { id: '07-09', label: '7am - 9am', startHour: 7, endHour: 9 },
-  { id: '09-11', label: '9am - 11am', startHour: 9, endHour: 11 },
-  { id: '11-13', label: '11am - 1pm', startHour: 11, endHour: 13 },
-  { id: '13-15', label: '1pm - 3pm', startHour: 13, endHour: 15 },
-  { id: '15-17', label: '3pm - 5pm', startHour: 15, endHour: 17 },
-  { id: '17-19', label: '5pm - 7pm', startHour: 17, endHour: 19 },
-  { id: '19-21', label: '7pm - 9pm', startHour: 19, endHour: 21 },
-  { id: '21-23', label: '9pm - 11pm', startHour: 21, endHour: 23 },
+// 1-hour minimum lead-time buffer before the first selectable delivery slot
+export const MIN_DELIVERY_LEAD_TIME_MINUTES = 60;
+
+// Full daily operating windows (7:00 AM through 10:00 PM) with 1-hour granularity
+// so a strict 60-minute buffer maps 5:01–5:59 PM -> 7:00 PM, 10:15 AM -> 12:00 PM, 6:45 PM -> 8:00 PM
+const DELIVERY_TIME_WINDOWS: TimeWindowDef[] = [
+  { id: '07-08', label: '7:00 AM - 8:00 AM', startHour: 7, endHour: 8 },
+  { id: '08-09', label: '8:00 AM - 9:00 AM', startHour: 8, endHour: 9 },
+  { id: '09-10', label: '9:00 AM - 10:00 AM', startHour: 9, endHour: 10 },
+  { id: '10-11', label: '10:00 AM - 11:00 AM', startHour: 10, endHour: 11 },
+  { id: '11-12', label: '11:00 AM - 12:00 PM', startHour: 11, endHour: 12 },
+  { id: '12-13', label: '12:00 PM - 1:00 PM', startHour: 12, endHour: 13 },
+  { id: '13-14', label: '1:00 PM - 2:00 PM', startHour: 13, endHour: 14 },
+  { id: '14-15', label: '2:00 PM - 3:00 PM', startHour: 14, endHour: 15 },
+  { id: '15-16', label: '3:00 PM - 4:00 PM', startHour: 15, endHour: 16 },
+  { id: '16-17', label: '4:00 PM - 5:00 PM', startHour: 16, endHour: 17 },
+  { id: '17-18', label: '5:00 PM - 6:00 PM', startHour: 17, endHour: 18 },
+  { id: '18-19', label: '6:00 PM - 7:00 PM', startHour: 18, endHour: 19 },
+  { id: '19-20', label: '7:00 PM - 8:00 PM', startHour: 19, endHour: 20 },
+  { id: '20-21', label: '8:00 PM - 9:00 PM', startHour: 20, endHour: 21 },
+  { id: '21-22', label: '9:00 PM - 10:00 PM', startHour: 21, endHour: 22 },
 ];
 
 function formatDateBadge(date: Date): string {
   const day = String(date.getDate()).padStart(2, '0');
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   return `${day} ${months[date.getMonth()]} ${date.getFullYear()}`;
+}
+
+export function computeDeliverySlotsForDate(now: Date) {
+  const todayDate = new Date(now);
+  const tomorrowDate = new Date(now);
+  tomorrowDate.setDate(todayDate.getDate() + 1);
+
+  // Strict 1-hour (60-minute) advance lead-time filter:
+  // Include a Today slot ONLY if slotStartMinutes >= currentTotalMinutes + 60.
+  // Example: 5:01–5:59 PM => minLeadStart = 6:01–6:59 PM => 6:00 PM skipped, 7:00 PM is earliest.
+  const currentTotalMinutes = todayDate.getHours() * 60 + todayDate.getMinutes();
+  const minLeadStartMinutes = currentTotalMinutes + MIN_DELIVERY_LEAD_TIME_MINUTES;
+
+  const upcomingToday = DELIVERY_TIME_WINDOWS.filter(
+    (win) => win.startHour * 60 >= minLeadStartMinutes
+  );
+
+  const earliestSlotId =
+    upcomingToday.length > 0
+      ? `today-${upcomingToday[0].id}`
+      : `tomorrow-${DELIVERY_TIME_WINDOWS[0].id}`;
+
+  return {
+    todayLabel: `Today (${formatDateBadge(todayDate)})`,
+    tomorrowLabel: `Tomorrow (${formatDateBadge(tomorrowDate)})`,
+    todayUpcomingSlots: upcomingToday,
+    allTomorrowSlots: DELIVERY_TIME_WINDOWS,
+    earliestSlotId,
+  };
 }
 
 export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
@@ -61,54 +102,69 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
   onConfirmSlot,
 }) => {
   const [mode, setMode] = useState<DeliveryMode>(initialMode);
-  const [selectedSlotId, setSelectedSlotId] = useState<string | null>(
-    initialSlotId && initialSlotId !== 'express' ? initialSlotId : null
-  );
   const [now, setNow] = useState<Date>(() => new Date());
 
-  // Refresh live local clock whenever modal opens
+  const {
+    todayLabel,
+    tomorrowLabel,
+    todayUpcomingSlots,
+    allTomorrowSlots,
+    earliestSlotId,
+  } = useMemo(() => computeDeliverySlotsForDate(now), [now]);
+
+  const [selectedSlotId, setSelectedSlotId] = useState<string | null>(() => {
+    if (initialSlotId && initialSlotId !== 'express') return initialSlotId;
+    return earliestSlotId;
+  });
+
+  // Refresh live local clock whenever modal opens & auto-select earliest valid 1-hour-buffer slot
   useEffect(() => {
-    if (isOpen) {
-      setNow(new Date());
-      setMode(initialMode);
-      if (initialSlotId === 'express') {
-        setSelectedSlotId(null);
+    if (!isOpen) return;
+    const freshNow = new Date();
+    setNow(freshNow);
+    setMode(initialMode);
+
+    const freshSlots = computeDeliverySlotsForDate(freshNow);
+    const candidateId = initialSlotId && initialSlotId !== 'express' ? initialSlotId : null;
+
+    if (candidateId) {
+      const isValidToday =
+        candidateId.startsWith('today-') &&
+        freshSlots.todayUpcomingSlots.some((w) => `today-${w.id}` === candidateId);
+      const isValidTomorrow =
+        candidateId.startsWith('tomorrow-') &&
+        freshSlots.allTomorrowSlots.some((w) => `tomorrow-${w.id}` === candidateId);
+
+      if (isValidToday || isValidTomorrow) {
+        setSelectedSlotId(candidateId);
+        return;
       }
     }
+
+    // Default / fallback: auto-select the earliest enabled slot under the 1-hour lead-time rule
+    setSelectedSlotId(freshSlots.earliestSlotId);
   }, [isOpen, initialMode, initialSlotId]);
 
-  const { todayLabel, tomorrowLabel, todayUpcomingSlots, allTomorrowSlots } = useMemo(() => {
-    const todayDate = new Date(now);
-    const tomorrowDate = new Date(now);
-    tomorrowDate.setDate(todayDate.getDate() + 1);
-
-    // Strict 2-hour advance lead-time filter:
-    // Show a Today slot ONLY if slotStartHour >= currentTime + 2 full hours (120 minutes)
-    const currentTotalMinutes = todayDate.getHours() * 60 + todayDate.getMinutes();
-    const minLeadStartMinutes = currentTotalMinutes + 120;
-
-    const upcomingToday = TWO_HOUR_WINDOWS.filter(
-      (win) => win.startHour * 60 >= minLeadStartMinutes
-    );
-
-    return {
-      todayLabel: `Today (${formatDateBadge(todayDate)})`,
-      tomorrowLabel: `Tomorrow (${formatDateBadge(tomorrowDate)})`,
-      todayUpcomingSlots: upcomingToday,
-      allTomorrowSlots: TWO_HOUR_WINDOWS,
-    };
-  }, [now]);
-
-  // Clear selection if a previously selected Today slot is no longer valid under 2-hour lead-time rule
+  // Keep selection valid if live time rolls past a previously chosen Today slot
   useEffect(() => {
-    if (selectedSlotId && selectedSlotId.startsWith('today-')) {
+    if (!selectedSlotId) {
+      setSelectedSlotId(earliestSlotId);
+      return;
+    }
+    if (selectedSlotId.startsWith('today-')) {
       const winId = selectedSlotId.replace('today-', '');
       const stillValid = todayUpcomingSlots.some((w) => w.id === winId);
       if (!stillValid) {
-        setSelectedSlotId(null);
+        setSelectedSlotId(earliestSlotId);
+      }
+    } else if (selectedSlotId.startsWith('tomorrow-')) {
+      const winId = selectedSlotId.replace('tomorrow-', '');
+      const stillValid = allTomorrowSlots.some((w) => w.id === winId);
+      if (!stillValid) {
+        setSelectedSlotId(earliestSlotId);
       }
     }
-  }, [selectedSlotId, todayUpcomingSlots]);
+  }, [selectedSlotId, todayUpcomingSlots, allTomorrowSlots, earliestSlotId]);
 
   if (!isOpen) return null;
 
@@ -146,7 +202,7 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
 
     if (selectedSlotId.startsWith('tomorrow-')) {
       const winId = selectedSlotId.replace('tomorrow-', '');
-      const win = TWO_HOUR_WINDOWS.find((w) => w.id === winId);
+      const win = DELIVERY_TIME_WINDOWS.find((w) => w.id === winId);
       if (!win) return null;
       return {
         mode,
@@ -170,14 +226,14 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-stone-950/65 backdrop-blur-xs animate-in fade-in duration-150"
+      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[2px] animate-in fade-in duration-150"
       role="dialog"
       aria-modal="true"
       aria-labelledby="delivery-slot-modal-title"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl border border-stone-200 max-h-[90vh] flex flex-col overflow-hidden animate-in slide-in-from-bottom-4 duration-200"
+        className="w-full max-w-lg bg-white rounded-t-[24px] sm:rounded-[24px] shadow-2xl border border-[#E5EFE8] max-h-[90vh] flex flex-col overflow-hidden animate-in slide-in-from-bottom-4 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Drag Handle (mobile) */}
@@ -186,9 +242,9 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
         </div>
 
         {/* Top Segmented Toggle: Home Delivery vs Pickup From Store */}
-        <div className="px-4 pt-3 pb-3 border-b border-stone-100 space-y-3">
+        <div className="px-4 pt-3 pb-3 border-b border-stone-100 bg-gradient-to-b from-[#E8F8EE]/60 to-white space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-xl flex-1">
+            <div className="flex items-center gap-1 p-1 bg-[#F1F5F2] rounded-xl flex-1">
               <button
                 type="button"
                 id="slot-mode-home-delivery"
@@ -199,7 +255,7 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
                     : 'text-stone-600 hover:text-stone-900'
                 }`}
               >
-                <Truck className="w-3.5 h-3.5 text-[#0c831f]" />
+                <Truck className="w-3.5 h-3.5 text-[#0E7A35]" />
                 <span>Home Delivery</span>
               </button>
               <button
@@ -212,7 +268,7 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
                     : 'text-stone-600 hover:text-stone-900'
                 }`}
               >
-                <Store className="w-3.5 h-3.5 text-[#0c831f]" />
+                <Store className="w-3.5 h-3.5 text-[#0E7A35]" />
                 <span>Pickup From Store</span>
               </button>
             </div>
@@ -220,7 +276,7 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 rounded-xl text-stone-500 hover:text-stone-900 hover:bg-stone-100 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="w-9 h-9 rounded-full text-stone-500 hover:text-stone-900 hover:bg-stone-100 flex items-center justify-center transition-colors cursor-pointer shrink-0"
               aria-label="Close delivery slot picker"
             >
               <X className="w-5 h-5" />
@@ -231,7 +287,7 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
           <div className="flex items-center justify-between gap-2 px-0.5">
             <h3
               id="delivery-slot-modal-title"
-              className="font-heading font-black text-base text-stone-900 tracking-tight"
+              className="font-heading font-bold text-base text-[#111827] tracking-tight"
             >
               Select a slot
             </h3>
@@ -245,10 +301,10 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
                   <span className="text-stone-400 line-through shrink-0">
                     ₹{baseFee.toFixed(2)}
                   </span>
-                  <span className="text-[#0c831f] font-black shrink-0">FREE</span>
+                  <span className="text-[#0E7A35] font-extrabold shrink-0">FREE</span>
                 </>
               ) : isParchiOrder ? (
-                <span className="text-stone-900 font-black shrink-0">
+                <span className="text-[#111827] font-extrabold shrink-0">
                   {freeThreshold
                     ? `₹${baseFee} (₹${freeThreshold}+ FREE)`
                     : `₹${baseFee}`}
@@ -258,10 +314,10 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
                   <span className="text-stone-400 line-through shrink-0">
                     ₹{baseFee.toFixed(2)}
                   </span>
-                  <span className="text-[#0c831f] font-black shrink-0">FREE</span>
+                  <span className="text-[#0E7A35] font-extrabold shrink-0">FREE</span>
                 </>
               ) : (
-                <span className="text-stone-900 font-black shrink-0">
+                <span className="text-[#111827] font-extrabold shrink-0">
                   ₹{baseFee.toFixed(2)}
                 </span>
               )}
@@ -270,8 +326,8 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
 
           {/* Store Pickup Address Badge */}
           {mode === 'pickup' && (
-            <div className="px-3 py-2 rounded-xl bg-emerald-50/80 border border-emerald-200 text-xs text-emerald-950 flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-[#0c831f] shrink-0" />
+            <div className="px-3 py-2 rounded-xl bg-[#ECF9F1] border border-[#CBEAD7] text-xs text-[#0B5D28] flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-[#0E7A35] shrink-0" />
               <span className="font-semibold">
                 Chaurasia Kirana Store: बस स्टैंड, बैढ़न
               </span>
@@ -281,11 +337,11 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
 
         {/* Scrollable Slots Body */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
-          {/* Today's Upcoming Slots (Strict 2-Hour Advance Lead-Time Filter) */}
+          {/* Today's Upcoming Slots (Strict 1-Hour Advance Lead-Time Filter) */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs font-extrabold text-stone-800">
-                <Calendar className="w-3.5 h-3.5 text-[#0c831f]" />
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#111827]">
+                <Calendar className="w-3.5 h-3.5 text-[#0E7A35]" />
                 <span>{todayLabel}</span>
               </div>
               <span className="text-[11px] font-medium text-stone-500 tabular-nums">
@@ -295,8 +351,8 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
             </div>
 
             {todayUpcomingSlots.length === 0 ? (
-              <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 text-xs font-medium text-stone-600 text-center">
-                No slots left for today
+              <div className="p-3 rounded-xl bg-[#F7FAF8] border border-[#E4ECE7] text-xs font-medium text-stone-600 text-center">
+                No slots left for today — tomorrow morning slots are ready below
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-2">
@@ -310,14 +366,14 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
                       onClick={() => setSelectedSlotId(slotKey)}
                       className={`px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 min-h-[44px] ${
                         isSelected
-                          ? 'border-[#0c831f] bg-emerald-50/80 text-emerald-950 font-bold ring-1 ring-[#0c831f]'
-                          : 'border-stone-200 bg-white hover:border-stone-300 text-stone-800'
+                          ? 'border-[#0E7A35] bg-[#ECF9F1] text-[#0B5D28] font-bold ring-1 ring-[#0E7A35]/40'
+                          : 'border-stone-200 bg-white hover:border-[#B9DEC7] text-stone-800'
                       }`}
                     >
-                      <span className="flex items-center gap-1.5 text-xs font-bold whitespace-nowrap tabular-nums">
+                      <span className="flex items-center gap-1.5 text-[11.5px] sm:text-xs font-semibold whitespace-nowrap tabular-nums">
                         <Clock
                           className={`w-3.5 h-3.5 shrink-0 ${
-                            isSelected ? 'text-[#0c831f]' : 'text-stone-400'
+                            isSelected ? 'text-[#0E7A35]' : 'text-stone-400'
                           }`}
                         />
                         {win.label}
@@ -325,7 +381,7 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
                       <span
                         className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
                           isSelected
-                            ? 'border-[#0c831f] bg-[#0c831f] text-white'
+                            ? 'border-[#0E7A35] bg-[#0E7A35] text-white'
                             : 'border-stone-300'
                         }`}
                       >
@@ -341,7 +397,7 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
           {/* Tomorrow's Full-Day Slots */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs font-extrabold text-stone-800">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#111827]">
                 <Calendar className="w-3.5 h-3.5 text-stone-600" />
                 <span>{tomorrowLabel}</span>
               </div>
@@ -359,14 +415,14 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
                     onClick={() => setSelectedSlotId(slotKey)}
                     className={`px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 min-h-[44px] ${
                       isSelected
-                        ? 'border-[#0c831f] bg-emerald-50/80 text-emerald-950 font-bold ring-1 ring-[#0c831f]'
-                        : 'border-stone-200 bg-white hover:border-stone-300 text-stone-800'
+                        ? 'border-[#0E7A35] bg-[#ECF9F1] text-[#0B5D28] font-bold ring-1 ring-[#0E7A35]/40'
+                        : 'border-stone-200 bg-white hover:border-[#B9DEC7] text-stone-800'
                     }`}
                   >
-                    <span className="flex items-center gap-1.5 text-xs font-bold whitespace-nowrap tabular-nums">
+                    <span className="flex items-center gap-1.5 text-[11.5px] sm:text-xs font-semibold whitespace-nowrap tabular-nums">
                       <Clock
                         className={`w-3.5 h-3.5 shrink-0 ${
-                          isSelected ? 'text-[#0c831f]' : 'text-stone-400'
+                          isSelected ? 'text-[#0E7A35]' : 'text-stone-400'
                         }`}
                       />
                       {win.label}
@@ -374,7 +430,7 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
                     <span
                       className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
                         isSelected
-                          ? 'border-[#0c831f] bg-[#0c831f] text-white'
+                          ? 'border-[#0E7A35] bg-[#0E7A35] text-white'
                           : 'border-stone-300'
                       }`}
                     >
@@ -388,9 +444,9 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
         </div>
 
         {/* Sticky Confirm Footer */}
-        <div className="px-4 py-3.5 bg-white border-t border-stone-200 space-y-2">
+        <div className="px-4 py-3.5 bg-white border-t border-stone-100 space-y-2">
           {selectedPayload ? (
-            <p className="text-[11px] text-emerald-800 font-semibold text-center truncate">
+            <p className="text-[11px] text-[#0E7A35] font-semibold text-center truncate">
               Selected: {selectedPayload.slotLabel}
             </p>
           ) : (
@@ -403,7 +459,7 @@ export const DeliverySlotModal: React.FC<DeliverySlotModalProps> = ({
             id="confirm-delivery-slot-btn"
             disabled={!selectedPayload}
             onClick={handleConfirm}
-            className="w-full py-3.5 px-4 rounded-xl bg-[#0c831f] hover:bg-[#0a731b] disabled:bg-stone-200 disabled:text-stone-500 text-white font-heading font-black text-sm flex items-center justify-center gap-1.5 shadow-md disabled:shadow-none transition-all cursor-pointer disabled:cursor-not-allowed active:scale-[0.99]"
+            className="w-full py-3.5 px-4 rounded-full bg-[#0E7A35] hover:bg-[#0B662B] disabled:bg-stone-200 disabled:text-stone-500 text-white font-heading font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm disabled:shadow-none transition-all cursor-pointer disabled:cursor-not-allowed active:scale-[0.99]"
           >
             <span>Confirm Delivery Slot</span>
             <ChevronRight className="w-4 h-4 stroke-[2.5]" />
