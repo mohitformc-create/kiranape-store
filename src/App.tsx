@@ -1374,6 +1374,12 @@ export default function App() {
                 }}
                 onClaimStayfreeDeal={handleClaimStayfreeDeal}
                 onFilterParleBiscuits={handleFilterParleBiscuits}
+                onQuickSearch={(q) => {
+                  setSearchQuery(q);
+                  setSelectedCategory('All');
+                  setIsCategoriesScreenOpen(false);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
                 whatsappNumber={storeSettings.phone || '9424316081'}
               />
             </div>
