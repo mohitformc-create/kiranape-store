@@ -3,7 +3,6 @@ import {
   MapPin,
   ChevronDown,
   ShoppingCart,
-  User,
   ShieldCheck,
 } from 'lucide-react';
 import { Product, ProductCategory, AppUser, StoreSettings, CustomCategory } from '../types';
@@ -47,8 +46,6 @@ export const CustomerHeader: React.FC<CustomerHeaderProps> = ({
   totalCartItems,
   onOpenCart,
   onSecretAdminTrigger,
-  currentUser,
-  onOpenAuth,
   selectedAreaName = 'बैढ़न (Waidhan)',
   onOpenAreaSelector,
   isAdminAuthenticated = false,
@@ -99,26 +96,8 @@ export const CustomerHeader: React.FC<CustomerHeaderProps> = ({
             </span>
           </button>
 
-          {/* Right Utility Slot: Profile & Cart */}
+          {/* Right Utility Slot: Cart */}
           <div className="flex items-center justify-end gap-1.5 min-w-[76px]">
-            {onOpenAuth && (
-              <button
-                type="button"
-                onClick={() => onOpenAuth('customer')}
-                className="w-9 h-9 rounded-full bg-white/90 hover:bg-white border border-[#DCEAE1] text-[#1F2937] flex items-center justify-center shadow-2xs active:scale-95 transition-all cursor-pointer"
-                title={currentUser ? currentUser.displayName : 'Sign In / Profile'}
-                aria-label={currentUser ? `Account: ${currentUser.displayName}` : 'Account'}
-              >
-                {currentUser?.displayName ? (
-                  <span className="text-xs font-extrabold text-[#0E7A35] uppercase">
-                    {currentUser.displayName.charAt(0)}
-                  </span>
-                ) : (
-                  <User className="w-4 h-4 stroke-[2.2]" />
-                )}
-              </button>
-            )}
-
             <button
               type="button"
               onClick={onOpenCart}

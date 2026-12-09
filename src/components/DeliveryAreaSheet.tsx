@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, MapPin, Check, Truck } from 'lucide-react';
+import { X, MapPin, Check } from 'lucide-react';
 import { DeliveryZone, getActiveDeliveryZones } from '../services/deliveryZonesService';
 
 interface DeliveryAreaSheetProps {
@@ -50,7 +50,7 @@ export const DeliveryAreaSheet: React.FC<DeliveryAreaSheetProps> = ({
                 Select Delivery Area
               </h3>
               <p className="text-xs text-stone-500 mt-0.5 truncate">
-                अपना एरिया चुनें — डिलीवरी चार्ज अपने आप अपडेट होगा
+                अपना डिलीवरी एरिया चुनें
               </p>
             </div>
           </div>
@@ -69,8 +69,6 @@ export const DeliveryAreaSheet: React.FC<DeliveryAreaSheetProps> = ({
         <div className="p-3.5 overflow-y-auto space-y-2 flex-1">
           {activeZones.map((zone) => {
             const isSelected = zone.name.trim().toLowerCase() === normalizedSelected;
-            const hasFreeThreshold =
-              zone.freeDeliveryAbove !== null && Number(zone.freeDeliveryAbove) > 0;
 
             return (
               <button
@@ -80,31 +78,16 @@ export const DeliveryAreaSheet: React.FC<DeliveryAreaSheetProps> = ({
                   onSelectArea(zone);
                   onClose();
                 }}
-                className={`w-full text-left px-3.5 py-3 rounded-[16px] border transition-all flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] ${
+                className={`w-full text-left px-3.5 py-3.5 rounded-[16px] border transition-all flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] ${
                   isSelected
                     ? 'bg-[#ECF9F1] border-[#0E7A35] ring-1 ring-[#0E7A35]/20'
                     : 'bg-white hover:bg-[#F7FAF8] border-stone-200/80'
                 }`}
               >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-heading font-bold text-sm text-[#111827] truncate">
-                      {zone.name}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 mt-1 text-[11px] text-stone-500 font-medium">
-                    <Truck className="w-3 h-3 text-[#0E7A35] shrink-0" />
-                    {hasFreeThreshold ? (
-                      <span>
-                        <strong className="text-[#0E7A35]">
-                          FREE above ₹{zone.freeDeliveryAbove}
-                        </strong>{' '}
-                        · ₹{zone.baseCharge} below
-                      </span>
-                    ) : (
-                      <span>Delivery fee: ₹{zone.baseCharge}</span>
-                    )}
-                  </div>
+                <div className="min-w-0 flex-1 flex items-center gap-2">
+                  <span className="font-heading font-bold text-sm text-[#111827] truncate">
+                    {zone.name}
+                  </span>
                 </div>
 
                 <div
